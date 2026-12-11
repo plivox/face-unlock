@@ -5,6 +5,7 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   ChevronUpIcon,
+  CircleHelpIcon,
   CopyIcon,
   InfoIcon,
   RefreshCwIcon,
@@ -18,6 +19,11 @@ import {
 import { toast } from "sonner"
 
 import { cn } from "@/lib/utils"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
 import {
   decodeAssertion,
   type Health,
@@ -960,26 +966,36 @@ export function TechCard({
           <ChevronDownIcon className="size-4 text-muted-foreground transition-transform group-data-[panel-open]:rotate-180" />
           {t("Détails techniques", "Technical details")}
         </CollapsibleTrigger>
-        <p className="min-w-0 flex-1 text-muted-foreground max-sm:basis-full">
-          {open
-            ? t(
-                "Les images ne vont qu'à ce service. Avec « Mouvement » ou « Témoin », seul le mouvement de tête décide : une vidéo préparée peut encore passer. Le score passif décide en « Auto », « Passive » et « Les deux », sur la médiane de " +
-                  (health?.passive_frames ?? 3) +
-                  " images.",
-                'Frames go only to this service. With "Movement" or "Shadow", only the head turn decides: a prepared video can still get through. The passive score decides in "Auto", "Passive" and "Both", on the median of ' +
-                  (health?.passive_frames ?? 3) +
-                  " frames."
-              )
-            : t(
-                "Les images ne vont qu'à ce service.",
-                "Frames go only to this service."
-              )}
-        </p>
+        <Popover>
+          <PopoverTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                className="-ml-2 rounded-full text-muted-foreground"
+                aria-label={t("Où vont les images", "Where frames go")}
+              />
+            }
+          >
+            <CircleHelpIcon />
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-80 text-muted-foreground">
+            {t(
+              "Les images ne vont qu'à ce service. Avec « Mouvement » ou « Témoin », seul le mouvement de tête décide : une vidéo préparée peut encore passer. Le score passif décide en « Auto », « Passive » et « Les deux », sur la médiane de " +
+                (health?.passive_frames ?? 3) +
+                " images.",
+              'Frames go only to this service. With "Movement" or "Shadow", only the head turn decides: a prepared video can still get through. The passive score decides in "Auto", "Passive" and "Both", on the median of ' +
+                (health?.passive_frames ?? 3) +
+                " frames."
+            )}
+          </PopoverContent>
+        </Popover>
+        <div className="flex-1" />
         {!open &&
           badgeList([t(`appareil ${device}`, `device ${device}`), ...badges])}
       </div>
-      <CollapsibleContent className="space-y-4 px-4 pb-4">
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <CollapsibleContent className="grid gap-3 px-4 pb-4 lg:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-2">
           <Tile title={t("Vivacité", "Liveness")}>
             <Rows
               rows={[
@@ -1089,7 +1105,7 @@ export function TechCard({
             <div className="mt-3">{badgeList(badges)}</div>
           </Tile>
         </div>
-        <div className="space-y-2">
+        <section className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-4">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
               {t("Assertion signée", "Signed assertion")}
@@ -1110,10 +1126,10 @@ export function TechCard({
               <CopyIcon /> {t("Copier", "Copy")}
             </Button>
           </div>
-          <pre className="max-h-56 overflow-auto rounded-lg border bg-muted/30 p-3 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap">
+          <pre className="max-h-72 min-h-24 overflow-auto rounded-md border bg-background/40 p-3 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap lg:max-h-none lg:flex-[1_1_0px]">
             {claims ? JSON.stringify(claims, null, 1) : "—"}
           </pre>
-        </div>
+        </section>
       </CollapsibleContent>
     </Collapsible>
   )

@@ -7,6 +7,7 @@ export function useCamera() {
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const [active, setActive] = useState(false)
+  const [muted, setMuted] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const ensure = useCallback(async () => {
@@ -33,6 +34,27 @@ export function useCamera() {
       })
       streamRef.current = stream
       video.srcObject = stream
+      const [track] = stream.getVideoTracks()
+      if (track) {
+        // Unplugged camera or permission withdrawn: the next session asks again.
+        track.onended = () => {
+          if (streamRef.current !== stream) return
+          streamRef.current = null
+          video.srcObject = null
+          setActive(false)
+          setMuted(false)
+          setError(
+            tr(
+              "La caméra s'est arrêtée (débranchée ou autorisation retirée).",
+              "The camera stopped (unplugged or permission withdrawn)."
+            )
+          )
+        }
+        // The system stopped sending images, for example to another app.
+        track.onmute = () => setMuted(true)
+        track.onunmute = () => setMuted(false)
+        setMuted(track.muted)
+      }
       await new Promise<void>((resolve) => {
         if (video.readyState >= 1) resolve()
         else video.onloadedmetadata = () => resolve()
@@ -60,5 +82,5 @@ export function useCamera() {
     []
   )
 
-  return { videoRef, ensure, active, error }
+  return { videoRef, ensure, active, muted, error }
 }

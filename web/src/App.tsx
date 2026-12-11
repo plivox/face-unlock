@@ -403,6 +403,7 @@ export function App() {
                 <Stage
                   videoRef={camera.videoRef}
                   cameraActive={camera.active}
+                  cameraMuted={camera.muted}
                   cameraError={camera.error}
                   view={view}
                   passiveThreshold={health?.passive_threshold ?? 0.9}

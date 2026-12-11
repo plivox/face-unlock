@@ -10,6 +10,7 @@ import { FaceRing, type RingCenter } from "@/components/face-ring"
 interface StageProps {
   videoRef: RefObject<HTMLVideoElement | null>
   cameraActive: boolean
+  cameraMuted: boolean
   cameraError: string | null
   view: LiveView
   passiveThreshold: number
@@ -19,6 +20,7 @@ interface StageProps {
 export function Stage({
   videoRef,
   cameraActive,
+  cameraMuted,
   cameraError,
   view,
   passiveThreshold,
@@ -86,6 +88,18 @@ export function Stage({
       />
 
       <FaceRing view={view} quality={quality} center={center} />
+
+      <CameraStatus
+        state={
+          cameraError
+            ? "error"
+            : !cameraActive
+              ? "off"
+              : cameraMuted
+                ? "muted"
+                : "on"
+        }
+      />
 
       {cameraError && !outcome && (
         <div className="absolute inset-0 grid place-items-center p-6 text-center text-neutral-300">
@@ -165,6 +179,73 @@ export function Stage({
           )
         )}
       </div>
+    </div>
+  )
+}
+
+type CameraState = "on" | "muted" | "off" | "error"
+
+const CAMERA_STATE: Record<
+  CameraState,
+  { fr: string; en: string; dot: string; hint: { fr: string; en: string } }
+> = {
+  on: {
+    fr: "Caméra active",
+    en: "Camera on",
+    dot: "bg-emerald-400",
+    hint: {
+      fr: "La caméra filme ; les images ne partent que pendant une session.",
+      en: "The camera is filming; frames are only sent during a session.",
+    },
+  },
+  muted: {
+    fr: "Pas d'image",
+    en: "No image",
+    dot: "bg-amber-400",
+    hint: {
+      fr: "La caméra est ouverte mais le système n'envoie plus d'image (autre application, écran verrouillé).",
+      en: "The camera is open but the system sends no image (another app, locked screen).",
+    },
+  },
+  off: {
+    fr: "Caméra éteinte",
+    en: "Camera off",
+    dot: "bg-neutral-500",
+    hint: {
+      fr: "La caméra s'allumera au démarrage.",
+      en: "The camera will turn on when you start.",
+    },
+  },
+  error: {
+    fr: "Caméra indisponible",
+    en: "Camera unavailable",
+    dot: "bg-red-500",
+    hint: {
+      fr: "Accès refusé ou caméra introuvable.",
+      en: "Access refused or no camera found.",
+    },
+  },
+}
+
+/** Whether the camera is filming, in the top right corner of the stage. */
+function CameraStatus({ state }: { state: CameraState }) {
+  const { lang } = useLang()
+  const s = CAMERA_STATE[state]
+  return (
+    <div
+      className="absolute top-3 right-3 flex items-center gap-1.5 rounded-full bg-black/55 px-2.5 py-1 text-xs font-medium text-white backdrop-blur"
+      role="status"
+      title={s.hint[lang]}
+    >
+      <span className="relative flex size-2">
+        {state === "on" && (
+          <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-60 motion-reduce:animate-none" />
+        )}
+        <span
+          className={cn("relative inline-flex size-2 rounded-full", s.dot)}
+        />
+      </span>
+      {s[lang]}
     </div>
   )
 }
