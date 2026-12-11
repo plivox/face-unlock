@@ -28,6 +28,8 @@ target/release/face-rs pull-models --all    # every model of the catalog (about 
 target/release/face-rs pull-models edgeface-xs          # by package or file name
 ```
 
+In a container, `FACE_PULL_MODELS=1` (set by the image) does the same at startup, into the `/models` volume.
+
 Once the service runs, the **Administration** tab downloads a missing model with one click; it is used at the next start. Without the interface:
 
 ```bash

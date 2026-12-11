@@ -11,6 +11,16 @@ FACE_DEMO=1 FACE_RECOGNIZER=edgeface_base target/release/face-rs
 
 Open <http://127.0.0.1:8092/demo/>. The **Administration** tab lists the sites, enrols a person on the chosen site (first name and, if needed, their ID in your application), manages their templates and devices, and describes and downloads the models. The **Monitoring** tab shows the counters of `/v1/stats`: outcomes, suspicious frames, lockouts, passive score per device. **Technical details** show the yaw, the passive score and the signed assertion live.
 
+## In a container
+
+The [Dockerfile](../Dockerfile) builds a distroless image (Debian 12 runtime with glibc, non-root user, no shell). It sets `FACE_ADDR=0.0.0.0:8092`, `FACE_MODELS_DIR=/models`, `FACE_DB=/data/gallery.redb`, `FACE_WEB_DIR=/app/web` and `FACE_PULL_MODELS=1`, and declares `/models` and `/data` as volumes:
+
+```bash
+docker run -p 8092:8092 -e FACE_DEMO=1 -v face-models:/models -v face-data:/data ghcr.io/plivox/face-unlock
+```
+
+The CI ([.github/workflows/image.yml](../.github/workflows/image.yml)) builds it on native amd64 and arm64 runners and publishes `main` for the main branch, and `1.2.3`, `1.2` and `latest` for a `v1.2.3` tag, with a provenance attestation. Releases ([.github/workflows/release.yml](../.github/workflows/release.yml)) attach a binary archive per OS to the same tag.
+
 ## Inference engines
 
 The service is Rust end to end: the ONNX models run with **tract** (Sonos) and the gallery is stored in a **redb** database, both pure Rust. Nothing is downloaded at build time or installed next to the binary. To compare with **ONNX Runtime** on another machine:
@@ -29,6 +39,7 @@ With this option, `ort` downloads ONNX Runtime (about 30 MB) on the first build.
 | `FACE_MODELS_DIR` | `models` | folder of the ONNX models |
 | `FACE_MODELS_REGISTRY` | `ghcr.io` | registry of the published models (a mirror: its host or origin) |
 | `FACE_REGISTRY_TOKEN` | none | registry read token, only for private packages |
+| `FACE_PULL_MODELS` | off (`1` in the image) | `1`: download the missing models (like `pull-models`) before starting |
 | `FACE_RECOGNIZER` | `sface_2021dec` | or `edgeface_base`, `edgeface_xs_gamma_06`, `adaface_ir101_webface4m` |
 | `FACE_WORKERS` | `2` | inference workers (each with its own sessions) |
 | `FACE_THREADS` | `2` | compute threads per worker, ONNX Runtime only; tract uses one core per frame, parallelism comes from `FACE_WORKERS` |

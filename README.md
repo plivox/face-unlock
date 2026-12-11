@@ -47,6 +47,25 @@ FACE_DEMO=1 target/release/face-rs
 
 All options are in [Configuration](docs/configuration.md).
 
+## Docker
+
+A distroless image (linux/amd64 and linux/arm64, non-root, no shell) is published on `ghcr.io/plivox/face-unlock`:
+
+```bash
+docker run -p 8092:8092 -e FACE_DEMO=1 -v face-models:/models -v face-data:/data ghcr.io/plivox/face-unlock
+```
+
+On first start the service downloads the models it needs into the `face-models` volume; the gallery lives in `face-data`. To build it yourself: `docker build -t face-unlock .`.
+
+## Prebuilt binaries
+
+Each [release](https://github.com/plivox/face-unlock/releases) has an archive per platform (Linux x86_64 and arm64, macOS Apple Silicon and Intel, Windows x86_64) with the binary and the demo app, and a `SHA256SUMS` file. From the unpacked folder:
+
+```bash
+./face-rs pull-models
+FACE_DEMO=1 ./face-rs
+```
+
 ## Documentation
 
 | Page | What it covers |
@@ -59,3 +78,7 @@ All options are in [Configuration](docs/configuration.md).
 | [Development](docs/development.md) | tests, timings, pitfalls |
 | [Production](docs/production.md) | what changes before going to production |
 | [ADRs](docs/adr/) | model choice, liveness, model distribution |
+
+## Authors
+
+- Vincent Lauria ([plivox](https://github.com/plivox))

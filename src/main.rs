@@ -10,6 +10,7 @@
 //!   FACE_MODELS_REGISTRY  registry of published models (default: the one in models/catalog.json,
 //!                       ghcr.io); a mirror is given by its host or its origin
 //!   FACE_REGISTRY_TOKEN registry read token, for private packages (read:packages)
+//!   FACE_PULL_MODELS    1: download the missing models (as `pull-models`) before starting
 //!   FACE_RECOGNIZER     sface_2021dec (default), edgeface_base, edgeface_xs_gamma_06, adaface_ir101_webface4m
 //!   FACE_WORKERS        inference workers (default 2)
 //!   FACE_THREADS        ONNX Runtime threads per worker (default 2)
@@ -87,6 +88,10 @@ async fn main() -> Result<()> {
         Some("pull-models") => return pull_models(&models_dir, spec.file, &args[1..]).await,
         Some(other) => bail!("commande inconnue : {other} (seule commande : pull-models)"),
         None => {}
+    }
+    // In a container (no shell to run `pull-models`), fetch the missing models before loading them.
+    if std::env::var("FACE_PULL_MODELS").is_ok_and(|v| v == "1") {
+        pull_models(&models_dir, spec.file, &[]).await?;
     }
     let workers: usize = env_or("FACE_WORKERS", 2)?;
     let threads: usize = env_or("FACE_THREADS", 2)?;

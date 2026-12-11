@@ -1,0 +1,13 @@
+.git
+.github
+.claude
+target
+data
+out
+docs
+tools
+tests
+models/*.onnx
+web/node_modules
+web/dist
+**/.DS_Store
