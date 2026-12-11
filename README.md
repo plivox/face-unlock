@@ -79,6 +79,10 @@ FACE_DEMO=1 ./face-rs
 | [Production](docs/production.md) | what changes before going to production |
 | [ADRs](docs/adr/) | model choice, liveness, model distribution |
 
+## License
+
+The code is under the [MIT License](LICENSE). The models have their own licences, which the MIT License does not change: see [Models](docs/models.md#licences).
+
 ## Authors
 
 - Vincent Lauria ([plivox](https://github.com/plivox))

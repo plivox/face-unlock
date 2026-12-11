@@ -33,8 +33,10 @@ RUN mkdir -p /out/models /out/data
 # --- Runtime: glibc, libgcc and CA certificates, no shell -------------------------
 FROM gcr.io/distroless/cc-debian12:nonroot
 LABEL org.opencontainers.image.source="https://github.com/plivox/face-unlock" \
+      org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.description="Live face authentication in Rust, with liveness detection and a web demo"
 COPY --from=service /src/target/release/face-rs /app/face-rs
+COPY LICENSE /app/LICENSE
 COPY --from=web /src/web/dist /app/web
 COPY --from=service --chown=65532:65532 /out/models /models
 COPY --from=service --chown=65532:65532 /out/data /data

@@ -1,5 +1,5 @@
 # On a `v*` tag, builds face-rs for each OS and publishes a GitHub release with
-# one archive per platform: the binary, the built demo app (web/) and the README.
+# one archive per platform: the binary, the built demo app (web/), the README and the LICENSE.
 # The ONNX models are not included: `face-rs pull-models` downloads them.
 name: Release
 
@@ -61,19 +61,20 @@ jobs:
         uses: ilammy/setup-nasm@v1
       - name: Build
         run: cargo build --release --locked --bin face-rs --target ${{ matrix.target }}
+      # Built demo app, kept apart from the web/ sources of the checkout.
       - uses: actions/download-artifact@v4
         with:
           name: web
-          path: web
+          path: webdist
       - name: Archive
         id: archive
         run: |
           name="face-rs-${GITHUB_REF_NAME}-${{ matrix.target }}"
           mkdir -p "dist/$name"
           bin=face-rs; [[ "${{ runner.os }}" == Windows ]] && bin=face-rs.exe
-          cp "target/${{ matrix.target }}/release/$bin" README.md "dist/$name/"
+          cp "target/${{ matrix.target }}/release/$bin" README.md LICENSE "dist/$name/"
           # web/dist: the service's default FACE_WEB_DIR, when run from the archive folder.
-          mkdir -p "dist/$name/web" && cp -r web "dist/$name/web/dist"
+          mkdir -p "dist/$name/web" && cp -r webdist "dist/$name/web/dist"
           cd dist
           if [[ "${{ runner.os }}" == Windows ]]; then
             7z a -tzip "$name.zip" "$name" > /dev/null && echo "file=dist/$name.zip" >> "$GITHUB_OUTPUT"
