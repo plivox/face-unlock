@@ -4,7 +4,7 @@ Python scripts kept from the earlier prototype (removed on 11.12.2026), to **reb
 
 | File | Role |
 |---|---|
-| `build_model.py` | Builds a model of `models/catalog.json` (pinned download, then copy or ONNX export) and prepares its OCI annotations. The CI that publishes the packages runs it; `python3 tools/build_model.py build NAME FOLDER --version X` does the same locally. |
+| `build_model.py` | Builds a model of `models/catalog.json` (pinned download, then copy or ONNX export) and prepares its OCI annotations. The CI that publishes the packages runs it; `python3 tools/build_model.py build PACKAGE FOLDER --version X` (for example `build yunet out`) does the same locally. |
 | `export_onnx.py` | Exports EdgeFace, AdaFace and MiniFASNet (PyTorch weights) to ONNX in `models/`, and checks that the ONNX file gives the same output as PyTorch. Where the weights come from: [models/SOURCES.md](../models/SOURCES.md). |
 | `calibrate.py` | False accepts and false rejects by threshold, on a folder of photos (one subfolder per person): 1:1, 1:N per site, unknown people. Protocol and results: [ADR 0001](../docs/adr/0001-face-recognition-model.md). |
 | `compare_results.py` | Compares several calibrated models at the same rate of accepted unknowns. |

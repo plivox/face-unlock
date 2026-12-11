@@ -1,6 +1,6 @@
 # Models
 
-> **OCI packages.** The files the service uses are published on `ghcr.io/plivox/face-unlock/models/<name>` by the CI (`.github/workflows/models.yml`, script `tools/build_model.py`), and are downloaded with `face-rs pull-models` or from the service's admin tab (see [docs/models.md](../docs/models.md)). For each one, [`catalog.json`](catalog.json) gives the pinned source (URL at a fixed revision and SHA-256 of the weights) and the published version (`pin`, manifest digest). The checksums below are those of the reference files; an export redone by the CI can differ byte for byte, see the note further down.
+> **OCI packages.** The files the service uses are published on `ghcr.io/plivox/face-unlock/<package>` (package names in [`catalog.json`](catalog.json)) by the CI (`.github/workflows/models.yml`, script `tools/build_model.py`), and are downloaded with `face-rs pull-models` or from the service's admin tab (see [docs/models.md](../docs/models.md)). For each one, [`catalog.json`](catalog.json) gives the pinned source (URL at a fixed revision and SHA-256 of the weights) and the published version (`pin`, manifest digest). The checksums below are those of the reference files; an export redone by the CI can differ byte for byte, see the note further down.
 
 > The exported models below were produced with `export_onnx.py`, now in [tools/](../tools/README.md) (environment: `tools/requirements-export.txt`). The ONNX files and their checksums are authoritative.
 

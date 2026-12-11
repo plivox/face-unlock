@@ -44,13 +44,15 @@ const MAX_MODEL_BYTES: u64 = 1 << 30;
 pub struct Catalog {
     /// Default registry, for example `ghcr.io`.
     pub registry: String,
-    /// Package prefix: `<namespace>/<file without .onnx>`.
+    /// Package prefix: packages are `<namespace>/<package>`.
     pub namespace: String,
     pub models: Vec<CatalogModel>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct CatalogModel {
+    /// Short package name (`yunet`, `edgeface-base`…); the file keeps its full name.
+    pub package: String,
     pub file: String,
     /// detector, recognizer or liveness.
     pub role: String,
@@ -78,8 +80,13 @@ impl Catalog {
         self.models.iter().find(|m| m.file == file)
     }
 
+    /// A model by its file name or its package name.
+    pub fn find_any(&self, name: &str) -> Option<&CatalogModel> {
+        self.models.iter().find(|m| m.file == name || m.package == name)
+    }
+
     pub fn repository(&self, m: &CatalogModel) -> String {
-        format!("{}/{}", self.namespace, m.file.trim_end_matches(".onnx"))
+        format!("{}/{}", self.namespace, m.package)
     }
 }
 
@@ -386,8 +393,12 @@ mod tests {
     fn the_builtin_catalog_is_valid() {
         let c = Catalog::builtin();
         assert!(!c.models.is_empty());
+        let mut packages = std::collections::HashSet::new();
         for m in &c.models {
             assert!(m.file.ends_with(".onnx"), "{}", m.file);
+            // OCI repository name component: lowercase letters, digits and single dashes.
+            assert!(!m.package.is_empty() && m.package.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'), "{}", m.package);
+            assert!(packages.insert(m.package.as_str()), "duplicate package {}", m.package);
             assert!(["detector", "recognizer", "liveness"].contains(&m.role.as_str()), "{}", m.role);
             if let Some(p) = &m.pin {
                 assert!(valid_digest(&p.digest), "{} : {}", m.file, p.digest);

@@ -544,6 +544,7 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
 
 fn test_catalog(base: &str, digest: &str) -> Catalog {
     let model = |file: &str, pin: Option<Pin>| CatalogModel {
+        package: file.trim_end_matches(".onnx").into(),
         file: file.into(), role: "recognizer".into(), license: "MIT".into(), description: String::new(), pin,
     };
     Catalog {

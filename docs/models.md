@@ -1,18 +1,20 @@
 # Models
 
-| File | Role | Licence |
-|---|---|---|
-| `face_detection_yunet_2026may.onnx` | face detection and 5 landmarks (YuNet) | MIT |
-| `face_recognition_sface_2021dec.onnx` | recognition, default (SFace) | Apache-2.0 |
-| `edgeface_base.onnx`, `edgeface_xs_gamma_06.onnx` | recognition (EdgeFace) | CC BY-NC-SA 4.0 |
-| `adaface_ir101_webface4m.onnx` | recognition (AdaFace) | WebFace4M licence (research) |
-| `minifasnet_v2_2.7.onnx`, `minifasnet_v1se_4.0.onnx` | passive liveness (MiniFASNet) | weights' licence not explicit |
+| Package | File | Role | Licence |
+|---|---|---|---|
+| `yunet` | `face_detection_yunet_2026may.onnx` | face detection and 5 landmarks (YuNet) | MIT |
+| `sface` | `face_recognition_sface_2021dec.onnx` | recognition, default (SFace) | Apache-2.0 |
+| `edgeface-base` | `edgeface_base.onnx` | recognition (EdgeFace Base) | CC BY-NC-SA 4.0 |
+| `edgeface-xs` | `edgeface_xs_gamma_06.onnx` | recognition (EdgeFace XS) | CC BY-NC-SA 4.0 |
+| `adaface-ir101` | `adaface_ir101_webface4m.onnx` | recognition (AdaFace) | WebFace4M licence (research) |
+| `minifasnet-v2` | `minifasnet_v2_2.7.onnx` | passive liveness (MiniFASNet, crop ×2.7) | weights' licence not explicit |
+| `minifasnet-v1se` | `minifasnet_v1se_4.0.onnx` | passive liveness (MiniFASNet, crop ×4) | weights' licence not explicit |
 
 The choice of recognizer and its thresholds is in [ADR 0001](adr/0001-face-recognition-model.md), passive liveness in [ADR 0002](adr/0002-liveness.md), sources and checksums in [models/SOURCES.md](../models/SOURCES.md).
 
 ## Published packages
 
-The ONNX files are not in git. The CI ([.github/workflows/models.yml](../.github/workflows/models.yml), run by hand or when `tools/` changes) builds them and publishes them on `ghcr.io/plivox/face-unlock/models/<name>`: one public package per model, one tag per version, plus `latest`. For the converted models (EdgeFace, AdaFace, MiniFASNet), it downloads the original weights pinned by their SHA-256 and redoes the ONNX export, checked against PyTorch. Each publication carries a GitHub build-provenance attestation. Why and how: [ADR 0003](adr/0003-model-distribution.md).
+The ONNX files are not in git. The CI ([.github/workflows/models.yml](../.github/workflows/models.yml), run by hand or when `tools/` changes) builds them and publishes them on `ghcr.io/plivox/face-unlock/<package>` (for example `ghcr.io/plivox/face-unlock/yunet`): one public package per model, one tag per version, plus `latest`. For the converted models (EdgeFace, AdaFace, MiniFASNet), it downloads the original weights pinned by their SHA-256 and redoes the ONNX export, checked against PyTorch. Each publication carries a GitHub build-provenance attestation. Why and how: [ADR 0003](adr/0003-model-distribution.md).
 
 [models/catalog.json](../models/catalog.json) lists the models, their source and the published version, pinned by its manifest digest. The service embeds it and only ever downloads those pinned manifests.
 
@@ -23,7 +25,7 @@ On a new machine, before the first start:
 ```bash
 target/release/face-rs pull-models          # detector, FACE_RECOGNIZER's model, MiniFASNet
 target/release/face-rs pull-models --all    # every model of the catalog (about 560 MB)
-target/release/face-rs pull-models edgeface_xs_gamma_06.onnx
+target/release/face-rs pull-models edgeface-xs          # by package or file name
 ```
 
 Once the service runs, the **Administration** tab downloads a missing model with one click; it is used at the next start. Without the interface:
@@ -35,7 +37,7 @@ curl -s -X POST http://127.0.0.1:8092/v1/admin/models/edgeface_base.onnx/downloa
 Either way, the service checks the manifest digest, the artifact type and the file's digest and size before writing it (see [the API reference](api.md#post-v1adminmodelsfiledownload)). With `oras`, the same file can be fetched by hand:
 
 ```bash
-oras pull ghcr.io/plivox/face-unlock/models/edgeface_base@sha256:… -o models/
+oras pull ghcr.io/plivox/face-unlock/edgeface-base@sha256:… -o models/
 ```
 
 ## Publishing a new version

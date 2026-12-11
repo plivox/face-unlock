@@ -12,7 +12,8 @@ then copies the file (models already in ONNX) or exports it with export_onnx.py
 It writes to DIR the ONNX file, `annotations.json` for `oras push` and
 `build.json` (package reference, SHA-256 of the file).
 
-NAME is the file name without `.onnx`: it is also the package name.
+NAME is the package name from the catalog (`yunet`, `edgeface-base`…); the
+ONNX file keeps its full name inside the package.
 """
 
 from __future__ import annotations
@@ -37,13 +38,14 @@ def load() -> dict:
     return json.loads(CATALOG.read_text())
 
 
-def name_of(entry: dict) -> str:
+def stem(entry: dict) -> str:
+    """File name without `.onnx` (the exported model's name)."""
     return entry["file"].removesuffix(".onnx")
 
 
 def find(catalog: dict, name: str) -> dict:
     for e in catalog["models"]:
-        if name_of(e) == name:
+        if e["package"] == name:
             return e
     sys.exit(f"modèle inconnu : {name} (voir models/catalog.json)")
 
@@ -76,7 +78,7 @@ def build(entry: dict, out: Path, cache: Path) -> dict:
     src = entry["build"]
     kind = src["kind"]
     target = out / entry["file"]
-    weights = cache / name_of(entry)
+    weights = cache / stem(entry)
     weights.mkdir(parents=True, exist_ok=True)
     extra: dict[str, str] = {}
 
@@ -91,7 +93,7 @@ def build(entry: dict, out: Path, cache: Path) -> dict:
         torch.set_grad_enabled(False)
         ex.OUT = out
         if kind == "edgeface":
-            variant = name_of(entry)
+            variant = stem(entry)
             fetch(src["url"], src["sha256"], weights / f"{variant}.pt")
             model = ex.EdgeFace(variant)
             model.load_state_dict(torch.load(weights / f"{variant}.pt", map_location="cpu", weights_only=True),
@@ -100,16 +102,16 @@ def build(entry: dict, out: Path, cache: Path) -> dict:
         elif kind == "adaface":
             from safetensors.torch import load_file
 
-            layers = {"adaface_ir50_webface4m": 50, "adaface_ir101_webface4m": 100}[name_of(entry)]
+            layers = {"adaface_ir50_webface4m": 50, "adaface_ir101_webface4m": 100}[stem(entry)]
             path = fetch(src["url"], src["sha256"], weights / "model.safetensors")
             state = {k.removeprefix("model."): t for k, t in load_file(str(path)).items()}
             model = ex.AdaFace(layers)
             model.load_state_dict(state, strict=True)
-            ex.export(model, name_of(entry))
+            ex.export(model, stem(entry))
         elif kind == "minifasnet":
             file = src["url"].rsplit("/", 1)[-1]
             onnx_name, keep, se = ex.MINIFAS_MODELS[file]
-            assert onnx_name == name_of(entry), (onnx_name, entry["file"])
+            assert onnx_name == stem(entry), (onnx_name, entry["file"])
             path = fetch(src["url"], src["sha256"], weights / file)
             state = torch.load(path, map_location="cpu", weights_only=True)
             model = ex.MiniFASNet(ex.MINIFAS_KEEP[keep], se=se)
@@ -141,7 +143,7 @@ def main() -> None:
     catalog = load()
 
     if args.cmd == "matrix":
-        names = [n for arg in args.names for n in arg.split()] or [name_of(e) for e in catalog["models"]]
+        names = [n for arg in args.names for n in arg.split()] or [e["package"] for e in catalog["models"]]
         rows = []
         for n in names:
             e = find(catalog, n)
@@ -153,7 +155,7 @@ def main() -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     extra = build(entry, args.out, args.cache)
     manifest = {
-        "org.opencontainers.image.title": name_of(entry),
+        "org.opencontainers.image.title": entry["package"],
         "org.opencontainers.image.description": entry["description"],
         "org.opencontainers.image.version": args.version,
         "org.opencontainers.image.licenses": entry["license"],
@@ -165,7 +167,7 @@ def main() -> None:
         **extra,
     }
     (args.out / "annotations.json").write_text(json.dumps({"$manifest": manifest}, indent=2, ensure_ascii=False))
-    ref = f"{catalog['registry']}/{catalog['namespace']}/{name_of(entry)}"
+    ref = f"{catalog['registry']}/{catalog['namespace']}/{entry['package']}"
     result = json.dumps({"reference": ref, "file": entry["file"], "sha256": manifest[f"{PREFIX}.sha256"],
                          "artifact_type": ARTIFACT_TYPE, "layer_type": LAYER_TYPE})
     # The PyTorch export also writes to standard output: the result has its own file.

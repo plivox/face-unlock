@@ -286,7 +286,7 @@ export interface CatalogModel {
   role: "detector" | "recognizer" | "liveness"
   license: string
   description: string
-  /** `ghcr.io/plivox/face-unlock/models/<name>` */
+  /** `ghcr.io/plivox/face-unlock/<package>` */
   package: string
   /** Pinned version; null until it is published. */
   version: string | null

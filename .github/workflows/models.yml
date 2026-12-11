@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       models:
-        description: "Models to publish (names without .onnx, separated by spaces; empty: all)"
+        description: "Packages to publish, separated by spaces (e.g. yunet edgeface-base; empty: all)"
         required: false
         default: ""
   push:

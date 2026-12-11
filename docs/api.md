@@ -214,7 +214,7 @@ The engine, the active recognition model (with the applied and default threshold
                     "default_threshold": 0.52, "present": true, "size_bytes": 38696353, "active": false }, …],
   "catalog": [{ "file": "face_recognition_sface_2021dec.onnx", "role": "recognizer", "license": "Apache-2.0",
                 "description": "SFace (OpenCV Zoo) : empreinte de 128 nombres.",
-                "package": "ghcr.io/plivox/face-unlock/models/face_recognition_sface_2021dec",
+                "package": "ghcr.io/plivox/face-unlock/sface",
                 "version": "2026.12.11-2", "digest": "sha256:…", "present": false, "size_bytes": null,
                 "download": { "state": "running", "received_bytes": 12582912, "total_bytes": 38696353, "error": null } }, …]
 }
@@ -244,14 +244,14 @@ The model is used at the **next start**: the service does not reload its models 
 
 #### Published models
 
-Each model is an OCI artifact on `ghcr.io/plivox/face-unlock/models/<name>` (one package per model, one tag per version, plus `latest`), built by the CI ([.github/workflows/models.yml](../.github/workflows/models.yml)): download of the pinned weights, ONNX export checked against PyTorch, publication with a provenance attestation. The manifest has the artifact type `application/vnd.faceunlock.model.v1` and a single layer `application/vnd.faceunlock.model.onnx`, named after the file; its annotations give the licence, the source of the weights and the SHA-256 checksum.
+Each model is an OCI artifact on `ghcr.io/plivox/face-unlock/<package>`, with a short package name such as `yunet` or `edgeface-base` (one package per model, one tag per version, plus `latest`), built by the CI ([.github/workflows/models.yml](../.github/workflows/models.yml)): download of the pinned weights, ONNX export checked against PyTorch, publication with a provenance attestation. The manifest has the artifact type `application/vnd.faceunlock.model.v1` and a single layer `application/vnd.faceunlock.model.onnx`, named after the file; its annotations give the licence, the source of the weights and the SHA-256 checksum.
 
 The service does not follow tags: it asks for the manifest by the digest pinned in the catalog, checks that digest, the artifact type and the layer's name, then the digest and size of the file received. It writes the file next to the target (`.name.onnx.part`) and only renames it if it is exact. Moving to a new version means changing `pin` in the catalog: a reviewed change, not a click.
 
 With `oras`, the same file can be fetched by hand:
 
 ```bash
-oras pull ghcr.io/plivox/face-unlock/models/edgeface_base@sha256:… -o models/
+oras pull ghcr.io/plivox/face-unlock/edgeface-base@sha256:… -o models/
 ```
 
 ### `GET /v1/admin/people?site=…`

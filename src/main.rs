@@ -1,6 +1,6 @@
 //! face-rs: face analysis and live authentication service.
 //!
-//! `face-rs pull-models [--all | FILE…]` downloads the published models
+//! `face-rs pull-models [--all | FILE or PACKAGE…]` downloads the published models
 //! (models/catalog.json) missing from FACE_MODELS_DIR, then exits. Without
 //! arguments: the detector, the FACE_RECOGNIZER model and MiniFASNet.
 //!
@@ -195,7 +195,8 @@ async fn pull_models(dir: &Path, recognizer: &str, args: &[String]) -> Result<()
     std::fs::create_dir_all(dir).with_context(|| format!("création de {}", dir.display()))?;
     let mut failed = 0;
     for file in &files {
-        let Some(model) = catalog.find(file) else { bail!("{file} n'est pas dans models/catalog.json") };
+        let Some(model) = catalog.find_any(file) else { bail!("{file} n'est pas dans models/catalog.json") };
+        let file = &model.file;
         let Some(pin) = &model.pin else { bail!("{file} n'est pas encore publié") };
         let dest = dir.join(file);
         if dest.exists() {
