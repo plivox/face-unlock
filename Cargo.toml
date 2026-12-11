@@ -1,0 +1,53 @@
+[package]
+name = "face-rs"
+version = "0.1.0"
+edition = "2024"
+description = "Prototype: face analysis and live authentication (YuNet + EdgeFace/SFace, tract or ONNX Runtime)"
+publish = false
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8.9", features = ["ws"] }
+base64 = "0.22"
+crossbeam-channel = "0.5.17"
+ed25519-dalek = "3.0.0"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+# Only with ONNX Runtime (`ort` feature).
+ndarray = { version = "0.17.2", optional = true }
+# `ort` downloads ONNX Runtime at build time. To load an official
+# Microsoft build at run time (ORT_DYLIB_PATH), replace with:
+# default-features = false, features = ["std", "ndarray", "tracing", "load-dynamic", "api-31"]
+ort = { version = "=2.0.0-rc.15", features = ["ndarray"], optional = true }
+rand = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "fs", "io-util"] }
+tower-http = { version = "0.6", features = ["fs"] }
+tract-onnx = { version = "0.23.11", optional = true }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+redb = "5.0.1"
+# Download of published models (OCI artefacts): rustls, no OpenSSL.
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "json", "query"] }
+p256 = { version = "0.14.0", features = ["ecdsa"] }
+
+[features]
+# Inference engine: tract (pure Rust) by default. For ONNX Runtime:
+#     cargo build --release --no-default-features --features ort
+default = ["tract"]
+tract = ["dep:tract-onnx"]
+ort = ["dep:ort", "dep:ndarray"]
+
+[[example]]
+name = "const_input"
+required-features = ["ort"]
+
+[dev-dependencies]
+futures-util = "0.3.34"
+http-body-util = "0.1.5"
+tokio-tungstenite = "0.30.0"
+tower = { version = "0.5.3", features = ["util"] }
+
+[profile.release]
+debug = 1
