@@ -14,7 +14,10 @@
         "url": "https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/face_detection_yunet_2026may.onnx",
         "sha256": "ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0"
       },
-      "pin": null
+      "pin": {
+        "version": "2026.12.11-2",
+        "digest": "sha256:8d9a3cf64886d0044fa2f1bb7ca61c3e0c3574bd806ccc15d54b59e719df2ae8"
+      }
     },
     {
       "package": "sface",
@@ -27,7 +30,10 @@
         "url": "https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_recognition_sface/face_recognition_sface_2021dec.onnx",
         "sha256": "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79"
       },
-      "pin": null
+      "pin": {
+        "version": "2026.12.11-2",
+        "digest": "sha256:b4c99b39f4d24777de4063138933d7cdd65fe915426610d01d50d6a09c7e5c2b"
+      }
     },
     {
       "package": "edgeface-base",
@@ -40,7 +46,10 @@
         "url": "https://huggingface.co/Idiap/EdgeFace-Base/resolve/2944a63d6a73efb3754c553e119b57fe7e54a179/edgeface_base.pt",
         "sha256": "95861c09b22810136f43ec98845e7f09bfc3c43f5a804984a7bd2eac20abc30c"
       },
-      "pin": null
+      "pin": {
+        "version": "2026.12.11-2",
+        "digest": "sha256:9fc7eda15ff9a1dfccdec3122fffc758dac941f82d192e05c53985fed83d28ef"
+      }
     },
     {
       "package": "edgeface-xs",
@@ -53,7 +62,10 @@
         "url": "https://huggingface.co/Idiap/EdgeFace-XS-GAMMA/resolve/735c1b59bdc798260e56f12533fddfe8a8c4c568/edgeface_xs_gamma_06.pt",
         "sha256": "5ae7504cd9aee0a5d52c2115fd2eb66b0985dd1730f40134b5854e0cb658ce16"
       },
-      "pin": null
+      "pin": {
+        "version": "2026.12.11-2",
+        "digest": "sha256:3276889e3ba123da04536906ffcc7b17074dc9789b94f7bc869e81ccfe95f7c0"
+      }
     },
     {
       "package": "adaface-ir101",
@@ -66,7 +78,10 @@
         "url": "https://huggingface.co/minchul/cvlface_adaface_ir101_webface4m/resolve/f2b38d9e24bfe301490d8dd081d8924b102333dd/model.safetensors",
         "sha256": "21adb6220e8799a0e658f16946df9649c7269f432fe9810a7b9c4ad1241080a8"
       },
-      "pin": null
+      "pin": {
+        "version": "2026.12.11-2",
+        "digest": "sha256:d6bcd018806a5cfd91a63032f9820f0ce7a1f1c039b75f3840558822bd9aa8b9"
+      }
     },
     {
       "package": "minifasnet-v2",
@@ -79,7 +94,10 @@
         "url": "https://raw.githubusercontent.com/minivision-ai/Silent-Face-Anti-Spoofing/b6d5f04ad78778917853b25c778acef6d5626d15/resources/anti_spoof_models/2.7_80x80_MiniFASNetV2.pth",
         "sha256": "a5eb02e1843f19b5386b953cc4c9f011c3f985d0ee2bb9819eea9a142099bec0"
       },
-      "pin": null
+      "pin": {
+        "version": "2026.12.11-2",
+        "digest": "sha256:026070abb7e510fa24282736d60fb1b492165716297d0744c6f905c988bcd4d7"
+      }
     },
     {
       "package": "minifasnet-v1se",
@@ -92,7 +110,10 @@
         "url": "https://raw.githubusercontent.com/minivision-ai/Silent-Face-Anti-Spoofing/b6d5f04ad78778917853b25c778acef6d5626d15/resources/anti_spoof_models/4_0_0_80x80_MiniFASNetV1SE.pth",
         "sha256": "84ee1d37d96894d5e82de5a57df044ef80a58be2b218b5ed7cdfd875ec2f5990"
       },
-      "pin": null
+      "pin": {
+        "version": "2026.12.11-2",
+        "digest": "sha256:6c2971b7cab63be191818e7e08b895e9282d8f8ef9f8951bd57489e5485a6537"
+      }
     }
   ]
 }
