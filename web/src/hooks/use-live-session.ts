@@ -14,6 +14,7 @@ import {
   type SessionMode,
 } from "@/lib/api"
 import type { DeviceKey } from "@/lib/device-key"
+import { currentLang, tr } from "@/lib/i18n"
 
 const MIN_INTERVAL_MS = 66 // at most 15 frames per second
 const SEND_WIDTH = 640
@@ -87,8 +88,11 @@ function reduce(v: LiveView, msg: ServerMsg): LiveView {
         status: "running",
         ready: msg,
         phase: "framing",
-        instruction: "Placez votre visage dans l'ovale",
-        sub: "Regardez l'écran",
+        instruction: tr(
+          "Placez votre visage dans l'ovale",
+          "Place your face in the oval"
+        ),
+        sub: tr("Regardez l'écran", "Look at the screen"),
       }
     case "error":
       return { ...v, status: "done", outcome: msg, arrow: null, bar: null }
@@ -107,7 +111,10 @@ function reduce(v: LiveView, msg: ServerMsg): LiveView {
         arrow: null,
         bar: null,
         flash: v.flash + 1,
-        instruction: "Bien ! Regardez à nouveau l'écran",
+        instruction: tr(
+          "Bien ! Regardez à nouveau l'écran",
+          "Good! Look at the screen again"
+        ),
         sub: "",
       }
     // The ring already fills on screen: no extra animation.
@@ -161,7 +168,10 @@ function onFrame(v: LiveView, msg: FrameMsg): LiveView {
   if (p.poses) next.poses = p.poses
   const ofSteps =
     p.steps && p.steps > 1
-      ? `Mouvement ${(p.step ?? 0) + 1} sur ${p.steps}`
+      ? tr(
+          `Mouvement ${(p.step ?? 0) + 1} sur ${p.steps}`,
+          `Movement ${(p.step ?? 0) + 1} of ${p.steps}`
+        )
       : ""
   if (msg.phase === "challenge") {
     if (p.armed === false) {
@@ -169,7 +179,8 @@ function onFrame(v: LiveView, msg: FrameMsg): LiveView {
       Object.assign(next, {
         arrow: null,
         bar: null,
-        instruction: msg.hint || "Revenez face à l'écran",
+        instruction:
+          msg.hint || tr("Revenez face à l'écran", "Face the screen again"),
         sub: ofSteps,
       })
     } else if (p.dir) {
@@ -192,7 +203,10 @@ function onFrame(v: LiveView, msg: FrameMsg): LiveView {
       bar: coverage.length ? filled / coverage.length : 0,
       instruction: msg.hint || v.instruction,
       sub: coverage.length
-        ? `Cercle rempli à ${Math.round((100 * filled) / coverage.length)} %`
+        ? tr(
+            `Cercle rempli à ${Math.round((100 * filled) / coverage.length)} %`,
+            `Circle ${Math.round((100 * filled) / coverage.length)}% full`
+          )
         : "",
     })
   } else {
@@ -205,11 +219,17 @@ function onFrame(v: LiveView, msg: FrameMsg): LiveView {
       instruction:
         msg.hint ||
         (msg.phase === "framing"
-          ? "Placez votre visage dans l'ovale"
-          : "Ne bougez pas…"),
+          ? tr(
+              "Placez votre visage dans l'ovale",
+              "Place your face in the oval"
+            )
+          : tr("Ne bougez pas…", "Hold still…")),
       sub:
         counting && v.mode === "enroll"
-          ? `De face : ${p.captures} sur ${p.needed}`
+          ? tr(
+              `De face : ${p.captures} sur ${p.needed}`,
+              `Frontal: ${p.captures} of ${p.needed}`
+            )
           : "",
     })
   }
@@ -272,7 +292,7 @@ export function useLiveSession(videoRef: RefObject<HTMLVideoElement | null>) {
         status: "connecting",
         mode: opts.mode,
         phase: "framing",
-        instruction: "Connexion…",
+        instruction: tr("Connexion…", "Connecting…"),
         poses:
           opts.mode === "enroll"
             ? POSE_ORDER.map((pose) => ({ pose, status: "pending" }))
@@ -293,6 +313,8 @@ export function useLiveSession(videoRef: RefObject<HTMLVideoElement | null>) {
             admin_token: opts.mode === "enroll" ? opts.adminToken : undefined,
             liveness: opts.mode === "identify" ? opts.liveness : undefined,
             device_key: opts.deviceKey?.publicKey,
+            // Instructions and messages from the service in the interface language.
+            lang: currentLang(),
           })
         )
       socket.onmessage = (e) => {
@@ -321,7 +343,7 @@ export function useLiveSession(videoRef: RefObject<HTMLVideoElement | null>) {
           status: "idle",
           arrow: null,
           bar: null,
-          instruction: "Connexion fermée",
+          instruction: tr("Connexion fermée", "Connection closed"),
           sub: "",
         }))
       }
@@ -338,7 +360,7 @@ export function useLiveSession(videoRef: RefObject<HTMLVideoElement | null>) {
       arrow: null,
       bar: null,
       frame: null,
-      instruction: "Arrêté",
+      instruction: tr("Arrêté", "Stopped"),
       sub: "",
     }))
   }, [close])

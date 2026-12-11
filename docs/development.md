@@ -26,7 +26,7 @@ EdgeFace Base, 640×360 capture (what the demo sends), on 11.12.2026:
 | ONNX Runtime | 1 | 5.7 ms | 18.5 ms | 18.8 ms |
 | ONNX Runtime | 4 | 2.4 ms | 13.2 ms | 17.2 ms |
 
-tract is on par with ONNX Runtime on one core: faster for the EdgeFace template, slightly slower for detection and passive liveness. It does not spread one frame over several cores; with several sessions in parallel, the workers (`FACE_WORKERS`) keep the cores busy. At 15 frames per second, a session has 66 ms per frame. During the challenge the service computes no template, only detection, about 5 ms per frame. A full session (about 20 to 40 frames) thus costs less than a second of compute.
+tract is on par with ONNX Runtime on one core: faster for the EdgeFace template, slightly slower for detection and passive liveness. It does not spread one frame over several cores; with several sessions in parallel, the workers (`FACE_UNLOCK_WORKERS`) keep the cores busy. At 15 frames per second, a session has 66 ms per frame. During the challenge the service computes no template, only detection, about 5 ms per frame. A full session (about 20 to 40 frames) thus costs less than a second of compute.
 
 ## Pitfalls
 

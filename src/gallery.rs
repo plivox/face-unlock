@@ -180,7 +180,7 @@ impl Gallery {
             others.dedup();
             bail!(
                 "{} contient des empreintes du modèle {others:?}, pas de {model_id} : \
-                 choisir une autre FACE_DB, ou réenrôler après avoir effacé la base",
+                 choisir une autre FACE_UNLOCK_DB, ou réenrôler après avoir effacé la base",
                 path.display()
             );
         }

@@ -4,14 +4,14 @@
 //!   GET  /v1/keys       Ed25519 public key for assertions
 //!   POST /v1/analyze    image (JPEG/PNG as raw body) -> box, quality, template
 //!   GET  /v1/live       WebSocket: authentication on the camera stream
-//!   GET  /demo/         demo application, compiled into web/dist (FACE_DEMO=1)
-//!   GET  /v1/admin/sites                         sites, people and devices           } FACE_ADMIN_TOKEN
+//!   GET  /demo/         demo application, compiled into web/dist (FACE_UNLOCK_DEMO=1)
+//!   GET  /v1/admin/sites                         sites, people and devices           } FACE_UNLOCK_ADMIN_TOKEN
 //!   GET  /v1/admin/models                        active and available models         }
 //!   GET, DELETE /v1/admin/people?site=          people of a site, clear the site     }
 //!   DELETE /v1/admin/people/{id}?site=           delete a person                     } (Bearer),
 //!   DELETE /v1/admin/people/{id}/recent?site=    erase their recent templates        } or demo
 //!   DELETE /v1/admin/people/{id}/devices/{key}   revoke a device's trust             } only
-//!   GET  /metrics       counters in Prometheus format      } FACE_ADMIN_TOKEN (Bearer),
+//!   GET  /metrics       counters in Prometheus format      } FACE_UNLOCK_ADMIN_TOKEN (Bearer),
 //!   GET  /v1/stats      per-device detail, lockouts (JSON) } or demo only
 //!
 //! /v1/live protocol:
@@ -37,7 +37,10 @@ use axum::{
         DefaultBodyLimit, Query, State,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
-    http::{HeaderMap, StatusCode, header::AUTHORIZATION},
+    http::{
+        HeaderMap, HeaderValue, Method, StatusCode,
+        header::{AUTHORIZATION, CONTENT_TYPE, HOST, ORIGIN},
+    },
     response::{Html, IntoResponse, Response},
     routing::get,
 };
@@ -45,17 +48,22 @@ use image::{ImageReader, Limits, RgbImage};
 use rand::RngCore;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tower_http::services::{ServeDir, ServeFile};
+use tower_http::{
+    cors::{AllowOrigin, CorsLayer},
+    services::{ServeDir, ServeFile},
+};
 
 use crate::{
     assertion::Signer,
     device,
     gallery::{Gallery, Ranked, Update, UpdateRules},
     limits::{Limiter, Lockout},
-    live::{Config, Dir, Event, LiveSession, Mode, Observation, Phase, RejectReason},
+    live::{Dir, Event, LiveSession, Mode, Observation, Phase, RejectReason},
     metrics::{Metrics, SessionEnd},
     trust::{self, Level, TrustStore},
     pipeline::{Analysis, EmbedWhen, Pick},
+    i18n::{Lang, localize},
+    settings::{LiveSettings, Patch, SettingError},
     pool::{Pool, PoolError},
     registry::{ModelStore, StartError},
 };
@@ -71,7 +79,8 @@ pub struct AppState {
     pub pool: Pool,
     pub gallery: Gallery,
     pub signer: Signer,
-    pub live: Config,
+    /// Decision settings: startup values, changeable by the admin API.
+    pub live: LiveSettings,
     pub device_token: Option<String>,
     pub demo: bool,
     pub limiter: Limiter,
@@ -82,6 +91,9 @@ pub struct AppState {
     pub web_dir: PathBuf,
     /// Trust per person + proven device pair.
     pub trust: TrustStore,
+    /// Origins allowed to call the API from a browser (CORS) and to open
+    /// `/v1/live` (`FACE_UNLOCK_ALLOWED_ORIGINS`); empty: no CORS, any origin.
+    pub allowed_origins: Vec<String>,
     /// Catalogue of published models and their downloads.
     pub models: Arc<ModelStore>,
 }
@@ -100,7 +112,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/admin/people", get(admin_people).delete(admin_clear_site))
         .route("/v1/admin/people/{person_id}", axum::routing::delete(admin_delete_person))
         .route("/v1/admin/people/{person_id}/recent", axum::routing::delete(admin_forget_recent))
-        .route("/v1/admin/people/{person_id}/devices/{key_id}", axum::routing::delete(admin_revoke_device));
+        .route("/v1/admin/people/{person_id}/devices/{key_id}", axum::routing::delete(admin_revoke_device))
+        .route("/v1/admin/settings", get(admin_settings).patch(admin_patch_settings).delete(admin_reset_settings))
+        .route("/openapi.yaml", get(|| async { yaml(include_str!("../docs/openapi.yaml")) }))
+        .route("/asyncapi.yaml", get(|| async { yaml(include_str!("../docs/asyncapi.yaml")) }));
     if state.demo {
 
         let index = state.web_dir.join("index.html");
@@ -112,21 +127,63 @@ pub fn router(state: Arc<AppState>) -> Router {
             r = r.route("/demo", get(|| async { Html(NOT_BUILT) })).route("/demo/{*rest}", get(|| async { Html(NOT_BUILT) }));
         }
     }
-    r.with_state(state)
+    let cors = cors_layer(&state.allowed_origins);
+    let r = r.with_state(state);
+    match cors {
+        Some(layer) => r.layer(layer),
+        None => r,
+    }
+}
+
+fn yaml(body: &'static str) -> Response {
+    ([(CONTENT_TYPE, "application/yaml; charset=utf-8")], body).into_response()
+}
+
+/// CORS for the listed origins only: a web app on another origin can then call
+/// the API from the browser (with the admin token in `Authorization`).
+fn cors_layer(origins: &[String]) -> Option<CorsLayer> {
+    if origins.is_empty() {
+        return None;
+    }
+    let list: Vec<HeaderValue> = origins.iter().filter_map(|o| HeaderValue::from_str(o).ok()).collect();
+    Some(
+        CorsLayer::new()
+            .allow_origin(AllowOrigin::list(list))
+            .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE])
+            .allow_headers([AUTHORIZATION, CONTENT_TYPE])
+            .max_age(Duration::from_secs(600)),
+    )
+}
+
+/// A browser opening `/v1/live` sends `Origin`: with allowed origins configured,
+/// only the service's own origin and the listed ones may connect. Clients without
+/// `Origin` (servers, mobile apps) are not concerned.
+fn origin_allowed(app: &AppState, headers: &HeaderMap) -> bool {
+    if app.allowed_origins.is_empty() {
+        return true;
+    }
+    let Some(origin) = headers.get(ORIGIN).and_then(|v| v.to_str().ok()) else { return true };
+    if app.allowed_origins.iter().any(|o| o == origin) {
+        return true;
+    }
+    let host = headers.get(HOST).and_then(|v| v.to_str().ok());
+    let origin_host = origin.split_once("://").map(|(_, h)| h);
+    host.is_some() && origin_host == host
 }
 
 async fn health(State(app): State<Arc<AppState>>) -> Json<Value> {
+    let live = app.live.get();
     Json(json!({
         "status": "ok",
         "model_id": app.pool.model_id,
         "engine": crate::engine::Engine::NAME,
-        "suggested_threshold": round(app.live.threshold as f64, 3),
-        "margin": round(app.live.margin as f64, 3),
+        "suggested_threshold": round(live.threshold as f64, 3),
+        "margin": round(live.margin as f64, 3),
         "license": app.pool.spec.license,
-        "liveness": app.live.liveness,
+        "liveness": live.liveness,
         "passive_available": app.pool.has_liveness,
-        "passive_threshold": round(app.live.passive_threshold as f64, 3),
-        "passive_frames": app.live.passive_frames,
+        "passive_threshold": round(live.passive_threshold as f64, 3),
+        "passive_frames": live.passive_frames,
         "limits": app.limiter.cfg,
         "workers": app.pool.workers,
         "threads_per_worker": app.pool.threads,
@@ -170,6 +227,7 @@ async fn metrics(State(app): State<Arc<AppState>>, headers: HeaderMap) -> Respon
 }
 
 async fn stats(State(app): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let live = app.live.get();
     if let Err(r) = admin_allowed(&app, &headers) {
         return r;
     }
@@ -180,8 +238,8 @@ async fn stats(State(app): State<Arc<AppState>>, headers: HeaderMap) -> Response
         .map(|(kind, site, id, secs)| json!({ "kind": kind, "site": site, "id": id, "retry_after_s": secs }))
         .collect();
     Json(json!({
-        "liveness": app.live.liveness,
-        "passive_threshold": app.live.passive_threshold,
+        "liveness": live.liveness,
+        "passive_threshold": live.passive_threshold,
         "limits": app.limiter.cfg,
         "sessions": app.metrics.sessions(),
         "security_events": app.metrics.security_counts(),
@@ -257,7 +315,7 @@ struct SiteQuery {
 
 // --- Administration -----------------------------------------------------------
 //
-// All these routes require `Authorization: Bearer <FACE_ADMIN_TOKEN>` (in
+// All these routes require `Authorization: Bearer <FACE_UNLOCK_ADMIN_TOKEN>` (in
 // demo without a token, they are open; outside demo without a token, `404`). Every
 // change is logged as a security event. The token is shared:
 // the log does not say which administrator acted.
@@ -289,6 +347,7 @@ async fn admin_sites(State(app): State<Arc<AppState>>, headers: HeaderMap) -> Re
 
 /// The models: the one running, its thresholds, and those available.
 async fn admin_models(State(app): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let live = app.live.get();
     if let Err(r) = admin_allowed(&app, &headers) {
         return r;
     }
@@ -323,21 +382,67 @@ async fn admin_models(State(app): State<Arc<AppState>>, headers: HeaderMap) -> R
         "threads_per_worker": app.pool.threads,
         "active": {
             "name": spec.name, "file": spec.file, "model_id": app.pool.model_id, "license": spec.license,
-            "threshold": round(app.live.threshold as f64, 3),
+            "threshold": round(live.threshold as f64, 3),
             "default_threshold": round(spec.threshold as f64, 3),
-            "margin": round(app.live.margin as f64, 3),
+            "margin": round(live.margin as f64, 3),
         },
         "detector": file(crate::models::DETECTOR_FILE),
         "passive_liveness": {
             "available": app.pool.has_liveness,
-            "threshold": round(app.live.passive_threshold as f64, 3),
-            "frames": app.live.passive_frames,
+            "threshold": round(live.passive_threshold as f64, 3),
+            "frames": live.passive_frames,
             "models": liveness,
         },
         "recognizers": recognizers,
         "catalog": app.models.report(),
     }))
     .into_response()
+}
+
+/// The decision settings in use, the startup ones and whether they are saved.
+async fn admin_settings(State(app): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    if let Err(r) = admin_allowed(&app, &headers) {
+        return r;
+    }
+    Json(app.live.report()).into_response()
+}
+
+/// Changes some decision settings: new sessions use them at once.
+async fn admin_patch_settings(State(app): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> Response {
+    if let Err(r) = admin_allowed(&app, &headers) {
+        return r;
+    }
+    let patch: Patch = match serde_json::from_slice(&body) {
+        Ok(p) => p,
+        Err(_) => return error(StatusCode::BAD_REQUEST, "invalid_settings"),
+    };
+    match app.live.apply(&patch) {
+        Ok(()) => {
+            tracing::info!(target: "face::security", settings = %app.live.report()["settings"], "réglages changés par un administrateur");
+            Json(app.live.report()).into_response()
+        }
+        Err(SettingError::Invalid(field)) => {
+            (StatusCode::BAD_REQUEST, Json(json!({ "detail": "invalid_setting", "field": field }))).into_response()
+        }
+        Err(SettingError::PassiveUnavailable) => error(StatusCode::CONFLICT, "passive_liveness_unavailable"),
+        Err(SettingError::Storage(e)) => {
+            tracing::error!(error = %e, "réglages non enregistrés");
+            error(StatusCode::INTERNAL_SERVER_ERROR, "settings_not_saved")
+        }
+    }
+}
+
+/// Back to the startup settings (environment variables).
+async fn admin_reset_settings(State(app): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    if let Err(r) = admin_allowed(&app, &headers) {
+        return r;
+    }
+    if let Err(e) = app.live.reset() {
+        tracing::error!(error = %format!("{e:#}"), "réglages non remis à zéro");
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "settings_not_saved");
+    }
+    tracing::info!(target: "face::security", "réglages de démarrage rétablis par un administrateur");
+    Json(app.live.report()).into_response()
 }
 
 /// Downloads a catalogue model, at the pinned version; it is used from the next startup.
@@ -467,12 +572,15 @@ struct Hello {
     /// Enrolment: the person's identifier at the caller (employee number…).
     #[serde(default)]
     person_id: Option<String>,
-    /// Enrolment outside demo: `FACE_ADMIN_TOKEN`.
+    /// Enrolment outside demo: `FACE_UNLOCK_ADMIN_TOKEN`.
     #[serde(default)]
     admin_token: Option<String>,
     /// Demo only: choose the liveness mode for this session.
     #[serde(default)]
     liveness: Option<String>,
+    /// Language of the instructions and messages: `fr` (default) or `en`.
+    #[serde(default)]
+    lang: Option<String>,
     /// The device's P-256 public key (`raw`, base64url): the service then
     /// sends a `device_challenge` to sign before `ready`.
     #[serde(default)]
@@ -489,7 +597,12 @@ fn default_mode() -> String {
     "identify".into()
 }
 
-async fn live(State(app): State<Arc<AppState>>, ws: WebSocketUpgrade) -> Response {
+async fn live(State(app): State<Arc<AppState>>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
+    if !origin_allowed(&app, &headers) {
+        let origin = headers.get(ORIGIN).and_then(|v| v.to_str().ok()).unwrap_or_default();
+        tracing::warn!(target: "face::security", origin, "connexion refusée : origine non autorisée");
+        return error(StatusCode::FORBIDDEN, "origin_not_allowed");
+    }
     ws.max_message_size(MAX_FRAME_BYTES).on_upgrade(move |socket| async move {
         if let Err(e) = live_session(socket, app).await {
             tracing::debug!("session terminée : {e:#}");
@@ -618,7 +731,7 @@ impl SessionLog {
 /// clear margin over the second candidate, successful head turn). The gallery
 /// still checks the similarity with the anchors and the spacing of additions.
 fn update_templates(app: &AppState, site: &str, best: &Ranked, second: Option<f32>, turned: bool, embedding: &[f32]) -> Update {
-    let cfg = &app.live;
+    let cfg = app.live.get();
     if !turned {
         return Update::Skipped { reason: "no_head_turn" };
     }
@@ -715,9 +828,9 @@ impl SessionLog {
 }
 
 /// Immediate refusal for too many attempts.
-fn too_many_attempts(retry_after_s: u64) -> Value {
+fn too_many_attempts(lang: Lang, retry_after_s: u64) -> Value {
     let reason = RejectReason::TooManyAttempts;
-    json!({ "type": "result", "status": "rejected", "reason": reason, "text": reason.text(), "retry_after_s": retry_after_s })
+    json!({ "type": "result", "status": "rejected", "reason": reason, "text": localize(lang, reason.text()), "retry_after_s": retry_after_s })
 }
 
 async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
@@ -728,6 +841,7 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
         _ => anyhow::bail!("hello attendu"),
     };
     let reject = |detail: &'static str| json!({ "type": "error", "detail": detail });
+    let lang = Lang::parse(hello.lang.as_deref());
     if hello.r#type != "hello" {
         return send(&mut socket, reject("hello_expected")).await;
     }
@@ -754,7 +868,8 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
         return send(&mut socket, reject("invalid_person_id")).await;
     }
     // Liveness mode: the service's, or the one requested by the demo.
-    let mut cfg = app.live.clone();
+    let live = app.live.get();
+    let mut cfg = live.clone();
     if let Some(requested) = &hello.liveness {
         if !app.demo {
             return send(&mut socket, reject("liveness_override_not_allowed")).await;
@@ -801,7 +916,7 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
         app.metrics.security("blocked_device_attempt");
         tracing::warn!(target: "face::security", site = %site, device = %device, retry_after_s = secs,
                        "essai depuis un appareil bloqué");
-        return send(&mut socket, too_many_attempts(secs)).await;
+        return send(&mut socket, too_many_attempts(lang, secs)).await;
     }
     let session_id = random_hex(8);
     let liveness_mode = cfg.liveness;
@@ -825,18 +940,18 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
     tracing::info!(session = %session_id, mode = %hello.mode, site = %site, device = %device, liveness = ?liveness_mode, "session ouverte");
     send(&mut socket, json!({
         "type": "ready", "session_id": session_id, "mode": hello.mode, "site": site,
-        "model_id": app.pool.model_id, "threshold": round(app.live.threshold as f64, 3),
-        "timeout_s": app.live.timeout_for(&mode),
-        "challenge_steps": app.live.challenge_steps,
+        "model_id": app.pool.model_id, "threshold": round(live.threshold as f64, 3),
+        "timeout_s": live.timeout_for(&mode),
+        "challenge_steps": live.challenge_steps,
         "liveness": liveness_mode,
-        "passive_threshold": round(app.live.passive_threshold as f64, 3),
-        "passive_frames": app.live.passive_frames,
+        "passive_threshold": round(live.passive_threshold as f64, 3),
+        "passive_frames": live.passive_frames,
         "device": { "key_id": device_key, "passive_first": log.passive_first, "spot_check": log.spot_check },
         // Requested movements (offset from the reference), to draw the progress.
         "targets": {
-            "yaw": round(if hello.mode == "enroll" { app.live.enroll_turn_yaw } else { app.live.turn_yaw } as f64, 3),
-            "pitch_up": round(app.live.enroll_pitch_up as f64, 3),
-            "pitch_down": round(app.live.enroll_pitch as f64, 3),
+            "yaw": round(if hello.mode == "enroll" { live.enroll_turn_yaw } else { live.turn_yaw } as f64, 3),
+            "pitch_up": round(live.enroll_pitch_up as f64, 3),
+            "pitch_down": round(live.enroll_pitch as f64, 3),
         },
     }))
     .await?;
@@ -844,7 +959,7 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
     // 2. One image at a time.
     let started = Instant::now();
     loop {
-        let wait = Duration::from_secs_f64(app.live.timeout_for(&mode) + 5.0);
+        let wait = Duration::from_secs_f64(live.timeout_for(&mode) + 5.0);
         let msg = match tokio::time::timeout(wait, socket.recv()).await {
             Ok(Some(Ok(m))) => m,
             _ => return Ok(()),
@@ -901,7 +1016,7 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
                            person = %person, retry_after_s = secs, "essai sur une personne bloquée");
             log.rejected(RejectReason::TooManyAttempts);
             drop(log); // counted before the client sees the result
-            return send(&mut socket, too_many_attempts(secs)).await;
+            return send(&mut socket, too_many_attempts(lang, secs)).await;
         }
 
         let face = r.face.map(|f| json!({
@@ -917,7 +1032,7 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
             "pitch": r.quality.as_ref().map(|q| q.pitch),
             "liveness": r.liveness.map(|v| round(v as f64, 3)),
             "quality": r.quality.as_ref().map(|q| json!({ "ok": q.ok, "issues": q.issues })),
-            "hint": session.hint,
+            "hint": session.hint.as_deref().map(|h| localize(lang, h)),
             "progress": session.progress(),
             "ms": round(r.timings.total_ms, 1),
         }))
@@ -927,7 +1042,7 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
             match ev {
                 Event::Challenge { step, dir } => {
                     log.challenge.push(dir);
-                    send(&mut socket, json!({ "type": "challenge", "step": step, "dir": dir, "text": dir.text() })).await?;
+                    send(&mut socket, json!({ "type": "challenge", "step": step, "dir": dir, "text": localize(lang, dir.text()) })).await?;
                 }
                 Event::StepDone { step } => {
                     log.steps_done += 1;
@@ -995,7 +1110,7 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
                     log.rejected(reason);
                     drop(log);
                     send(&mut socket, json!({
-                        "type": "result", "status": "rejected", "reason": reason, "text": reason.text(),
+                        "type": "result", "status": "rejected", "reason": reason, "text": localize(lang, reason.text()),
                     }))
                     .await?;
                     return Ok(());

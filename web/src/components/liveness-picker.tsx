@@ -8,6 +8,7 @@ import {
 } from "lucide-react"
 
 import type { LivenessMode } from "@/lib/api"
+import { useLang, useT } from "@/lib/i18n"
 import { LIVENESS, type LivenessInfo } from "@/lib/labels"
 import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
@@ -25,13 +26,19 @@ const MODES = Object.keys(LIVENESS) as LivenessMode[]
 
 /** Badges: what decides in this mode. */
 export function Factors({ info }: { info: LivenessInfo }) {
+  const t = useT()
   const chips: { text: string; strong: boolean }[] = []
-  if (info.gesture === "always") chips.push({ text: "Geste", strong: true })
+  if (info.gesture === "always")
+    chips.push({ text: t("Geste", "Gesture"), strong: true })
   if (info.gesture === "if_doubt")
-    chips.push({ text: "Geste si doute", strong: false })
-  if (info.passive === "decides") chips.push({ text: "Passif", strong: true })
+    chips.push({
+      text: t("Geste si doute", "Gesture if in doubt"),
+      strong: false,
+    })
+  if (info.passive === "decides")
+    chips.push({ text: t("Passif", "Passive"), strong: true })
   if (info.passive === "watch")
-    chips.push({ text: "Passif mesuré", strong: false })
+    chips.push({ text: t("Passif mesuré", "Passive measured"), strong: false })
   return (
     <span className="flex flex-wrap gap-1">
       {chips.map(({ text, strong }) => (
@@ -69,13 +76,15 @@ export function LivenessPicker({
   passiveAvailable: boolean
   disabled: boolean
 }) {
+  const t = useT()
+  const { lang } = useLang()
   return (
     <div className="@container">
       <RadioGroup
         value={value}
         onValueChange={(v) => onChange(v as LivenessMode)}
         disabled={disabled}
-        aria-label="Preuve de vivacité"
+        aria-label={t("Preuve de vivacité", "Liveness proof")}
         className="grid-cols-2 @md:grid-cols-6 @2xl:grid-cols-5"
       >
         {MODES.map((mode, i) => {
@@ -103,18 +112,23 @@ export function LivenessPicker({
                 <span className="flex-1" />
                 {mode === serviceDefault && (
                   <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
-                    par défaut
+                    {t("par défaut", "default")}
                   </Badge>
                 )}
                 <RadioGroupItem
                   value={mode}
                   disabled={unavailable}
-                  aria-label={info.label}
+                  aria-label={info.label[lang]}
                 />
               </div>
-              <div className="font-medium">{info.label}</div>
+              <div className="font-medium">{info.label[lang]}</div>
               <p className="text-xs leading-snug text-muted-foreground">
-                {unavailable ? "Modèles MiniFASNet absents." : info.description}
+                {unavailable
+                  ? t(
+                      "Modèles MiniFASNet absents.",
+                      "MiniFASNet models missing."
+                    )
+                  : info.description[lang]}
               </p>
               <div className="mt-auto pt-1">
                 <Factors info={info} />

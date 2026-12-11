@@ -1,0 +1,356 @@
+asyncapi: 3.0.0
+info:
+  title: face-rs live session
+  version: 0.2.0
+  license:
+    name: MIT
+  description: |
+    The WebSocket `/v1/live`: one connection is one identification or
+    enrolment session. Prose reference: docs/api.md.
+
+    1. The client sends `hello`. With `device_key`, the server first sends
+       `device_challenge` and waits for `device_proof` (5 s).
+    2. The server answers `ready` (or `result` `too_many_attempts`, or `error`).
+    3. The client sends one JPEG frame (binary) and waits for the `frame`
+       reply before sending the next one, so the rate follows the server's
+       load. The demo sends at most 15 frames per second, 640 px wide,
+       quality 0.8; 2 MB at most per frame. Events (`challenge`,
+       `step_done`, `pose_done`, `pose_skipped`) come right after the `frame`
+       that triggers them.
+    4. The server ends with `result` and closes.
+
+    Time limits: `hello` within 5 s; the session ends with `timeout` after
+    `timeout_s` (30 s identification, 50 s enrolment); a silent connection is
+    closed after `timeout_s + 5` s. `hint` and `text` are in the `lang` of the
+    `hello` (French by default).
+
+servers:
+  local:
+    host: 127.0.0.1:8092
+    protocol: ws
+    description: Default listen address; behind TLS (`wss`) in production.
+
+channels:
+  live:
+    address: /v1/live
+    messages:
+      hello: { $ref: "#/components/messages/hello" }
+      deviceProof: { $ref: "#/components/messages/deviceProof" }
+      jpegFrame: { $ref: "#/components/messages/jpegFrame" }
+      deviceChallenge: { $ref: "#/components/messages/deviceChallenge" }
+      ready: { $ref: "#/components/messages/ready" }
+      frame: { $ref: "#/components/messages/frame" }
+      challenge: { $ref: "#/components/messages/challenge" }
+      stepDone: { $ref: "#/components/messages/stepDone" }
+      poseDone: { $ref: "#/components/messages/poseDone" }
+      poseSkipped: { $ref: "#/components/messages/poseSkipped" }
+      result: { $ref: "#/components/messages/result" }
+      error: { $ref: "#/components/messages/error" }
+
+operations:
+  sendHello:
+    action: send
+    channel: { $ref: "#/channels/live" }
+    summary: Open the session.
+    messages:
+      - $ref: "#/channels/live/messages/hello"
+  sendDeviceProof:
+    action: send
+    channel: { $ref: "#/channels/live" }
+    summary: Answer the device challenge.
+    messages:
+      - $ref: "#/channels/live/messages/deviceProof"
+  sendFrame:
+    action: send
+    channel: { $ref: "#/channels/live" }
+    summary: One camera frame, after the previous `frame` reply.
+    messages:
+      - $ref: "#/channels/live/messages/jpegFrame"
+  receive:
+    action: receive
+    channel: { $ref: "#/channels/live" }
+    summary: Messages from the server.
+    messages:
+      - $ref: "#/channels/live/messages/deviceChallenge"
+      - $ref: "#/channels/live/messages/ready"
+      - $ref: "#/channels/live/messages/frame"
+      - $ref: "#/channels/live/messages/challenge"
+      - $ref: "#/channels/live/messages/stepDone"
+      - $ref: "#/channels/live/messages/poseDone"
+      - $ref: "#/channels/live/messages/poseSkipped"
+      - $ref: "#/channels/live/messages/result"
+      - $ref: "#/channels/live/messages/error"
+
+components:
+  messages:
+    hello:
+      name: hello
+      contentType: application/json
+      payload:
+        type: object
+        required: [type, site]
+        properties:
+          type: { const: hello }
+          site: { type: string, description: Gallery to search (1:N identification per site). }
+          device: { type: string, description: "Claimed device ID, for the attempt limit and monitoring (`unknown` by default)." }
+          device_token: { type: string, description: "Required if `FACE_UNLOCK_DEVICE_TOKEN` is set." }
+          device_key: { type: string, description: "The device's ECDSA P-256 public key (`raw`, 65 bytes, base64url)." }
+          mode: { type: string, enum: [identify, enroll], default: identify }
+          name: { type: string, description: First name of the person to enrol (with `enroll`). }
+          person_id: { type: string, pattern: "^[A-Za-z0-9._-]{1,64}$", description: "The person's ID in the caller's system; the assertion carries it in `sub`." }
+          admin_token: { type: string, description: "`FACE_UNLOCK_ADMIN_TOKEN`, to enrol outside demo mode." }
+          liveness: { $ref: "#/components/schemas/LivenessMode", description: Demo only. }
+          lang: { type: string, enum: [fr, en], default: fr, description: "Language of `hint` and `text`." }
+    deviceProof:
+      name: device_proof
+      contentType: application/json
+      payload:
+        type: object
+        required: [type, signature]
+        properties:
+          type: { const: device_proof }
+          signature: { type: string, description: "ECDSA P-256 / SHA-256 over `face1-device|<site>|<nonce>`, 64-byte IEEE P1363, base64url." }
+    jpegFrame:
+      name: jpeg_frame
+      contentType: image/jpeg
+      summary: Binary WebSocket message, one JPEG frame (2 MB at most).
+      payload:
+        type: string
+        contentMediaType: image/jpeg
+    deviceChallenge:
+      name: device_challenge
+      contentType: application/json
+      payload:
+        type: object
+        required: [type, nonce]
+        properties:
+          type: { const: device_challenge }
+          nonce: { type: string }
+    ready:
+      name: ready
+      contentType: application/json
+      payload:
+        type: object
+        required: [type, session_id, mode, site, model_id, threshold, timeout_s]
+        properties:
+          type: { const: ready }
+          session_id: { type: string }
+          mode: { type: string, enum: [identify, enroll] }
+          site: { type: string }
+          model_id: { type: string }
+          threshold: { type: number }
+          timeout_s: { type: number }
+          challenge_steps: { type: integer }
+          liveness: { $ref: "#/components/schemas/LivenessMode" }
+          passive_threshold: { type: number }
+          passive_frames: { type: integer }
+          targets:
+            type: object
+            description: Requested movements, as an offset from the reference pose.
+            properties:
+              yaw: { type: number }
+              pitch_up: { type: number }
+              pitch_down: { type: number }
+          device:
+            type: object
+            properties:
+              key_id: { type: [string, "null"] }
+              passive_first: { type: boolean }
+              spot_check: { type: boolean }
+    frame:
+      name: frame
+      contentType: application/json
+      summary: 'Reply to each frame; `{ "type": "frame", "busy": true }` or `{ "type": "frame", "error": "invalid_image" }` without analysis.'
+      payload:
+        type: object
+        required: [type]
+        properties:
+          type: { const: frame }
+          busy: { type: boolean }
+          error: { type: string, const: invalid_image }
+          phase: { type: string, enum: [framing, before, challenge, after, poses, done] }
+          faces: { type: integer }
+          face:
+            type: [object, "null"]
+            properties:
+              box:
+                type: object
+                properties:
+                  x: { type: number }
+                  y: { type: number }
+                  w: { type: number }
+                  h: { type: number }
+              landmarks:
+                type: array
+                items: { type: array, items: { type: number } }
+          yaw: { type: [number, "null"] }
+          pitch: { type: [number, "null"] }
+          liveness: { type: [number, "null"], description: Passive score of this frame, if computed. }
+          quality:
+            type: object
+            properties:
+              ok: { type: boolean }
+              issues: { type: array, items: { type: string } }
+          hint: { type: [string, "null"], description: Instruction to display. }
+          progress: { $ref: "#/components/schemas/Progress" }
+          ms: { type: number, description: Analysis time on the server. }
+    challenge:
+      name: challenge
+      contentType: application/json
+      payload:
+        type: object
+        required: [type, step, dir, text]
+        properties:
+          type: { const: challenge }
+          step: { type: integer }
+          dir: { type: string, enum: [left, right], description: The person's left or right. }
+          text: { type: string }
+    stepDone:
+      name: step_done
+      contentType: application/json
+      payload:
+        type: object
+        required: [type, step]
+        properties:
+          type: { const: step_done }
+          step: { type: integer }
+    poseDone:
+      name: pose_done
+      contentType: application/json
+      payload:
+        type: object
+        required: [type, pose]
+        properties:
+          type: { const: pose_done }
+          pose: { $ref: "#/components/schemas/Pose" }
+    poseSkipped:
+      name: pose_skipped
+      contentType: application/json
+      payload:
+        type: object
+        required: [type, pose]
+        properties:
+          type: { const: pose_skipped }
+          pose: { $ref: "#/components/schemas/Pose" }
+    result:
+      name: result
+      contentType: application/json
+      summary: Last message; the server then closes the connection.
+      payload:
+        oneOf:
+          - type: object
+            title: accepted
+            required: [type, status, person, score, assertion]
+            properties:
+              type: { const: result }
+              status: { const: accepted }
+              person:
+                type: object
+                properties:
+                  id: { type: string }
+                  name: { type: string }
+              score: { type: number }
+              second_score: { type: [number, "null"] }
+              before_score: { type: number }
+              after_score: { type: number }
+              assertion: { type: string, description: "`face1.<payload>.<signature>`, Ed25519; see docs/assertions.md." }
+              template_update:
+                type: object
+                properties:
+                  status: { type: string, enum: [added, skipped] }
+                  recent: { type: integer }
+                  replaced: { type: boolean }
+                  anchor: { type: number }
+                  reason: { type: string, enum: [no_head_turn, low_score, small_margin, too_soon, far_from_anchors, disabled, unknown_person] }
+              trust:
+                type: object
+                properties:
+                  key_id: { type: string }
+                  before: { type: string, enum: [new, known, trusted] }
+                  level: { type: string, enum: [new, known, trusted] }
+                  successes: { type: integer }
+                  days: { type: integer }
+                  needed_successes: { type: integer }
+                  needed_days: { type: integer }
+              passive_first: { type: boolean }
+              spot_check: { type: boolean }
+          - type: object
+            title: rejected
+            required: [type, status, reason, text]
+            properties:
+              type: { const: result }
+              status: { const: rejected }
+              reason:
+                type: string
+                enum: [timeout, liveness_failed, inconsistent, not_recognized, ambiguous, empty_gallery, poses_incomplete, spoof_suspected, too_many_attempts]
+              text: { type: string, description: "Sentence ready to display, in the `lang` of the `hello`." }
+              retry_after_s: { type: integer, description: "With `too_many_attempts`." }
+          - type: object
+            title: enrolled
+            required: [type, status, person, templates]
+            properties:
+              type: { const: result }
+              status: { const: enrolled }
+              person:
+                type: object
+                properties:
+                  id: { type: string }
+                  name: { type: string }
+              templates: { type: integer }
+              poses: { type: array, items: { $ref: "#/components/schemas/Pose" } }
+    error:
+      name: error
+      contentType: application/json
+      summary: Before `ready`; the server then closes the connection.
+      payload:
+        type: object
+        required: [type, detail]
+        properties:
+          type: { const: error }
+          detail:
+            type: string
+            enum:
+              - hello_expected
+              - invalid_device_token
+              - invalid_device_proof
+              - enroll_not_allowed
+              - invalid_person_id
+              - unknown_mode
+              - liveness_override_not_allowed
+              - unknown_liveness_mode
+              - passive_liveness_unavailable
+
+  schemas:
+    LivenessMode:
+      type: string
+      enum: [challenge, shadow, auto, passive, both]
+    Pose:
+      type: string
+      enum: [left, right, up, down]
+    Progress:
+      type: object
+      properties:
+        captures: { type: integer, description: Frontal captures collected. }
+        needed: { type: integer, description: Frontal captures needed. }
+        step: { type: integer, description: Current movement, from 0. }
+        steps: { type: integer }
+        dir: { type: string, enum: [left, right] }
+        armed: { type: boolean, description: "False between two movements: the head must come back to the centre." }
+        hold: { type: number, description: Share of the pose held, 0 to 1. }
+        reach: { type: number, description: "Enrolment: share of the requested movement done for the current position." }
+        turn: { type: number, description: Yaw relative to the reference. }
+        tilt: { type: number, description: Pitch relative to the reference. }
+        poses:
+          type: array
+          items:
+            type: object
+            properties:
+              pose: { $ref: "#/components/schemas/Pose" }
+              status: { type: string, enum: [pending, done, skipped] }
+        coverage:
+          type: array
+          description: "Enrolment circle: 12 booleans, one per filled sector, from the right of the screen, clockwise."
+          items: { type: boolean }
+        passive_min: { type: number }
+        passive_median: { type: number }
+        passive_turn: { type: number }

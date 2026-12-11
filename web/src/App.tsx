@@ -23,6 +23,7 @@ import {
   type SessionMode,
 } from "@/lib/api"
 import { forgetDeviceKey, getDeviceKey } from "@/lib/device-key"
+import { useLang, useT, type Lang } from "@/lib/i18n"
 import { fmt } from "@/lib/labels"
 import { cn } from "@/lib/utils"
 import { useCamera } from "@/hooks/use-camera"
@@ -67,6 +68,7 @@ import {
 const MANAGE_SITES = "\u0000gerer"
 
 export function App() {
+  const t = useT()
   const [tab, setTab] = useState("live")
   const [health, setHealth] = useState<Health | null>(null)
   const [healthError, setHealthError] = useState(false)
@@ -111,12 +113,16 @@ export function App() {
       return {
         site: name,
         detail: info?.people
-          ? `${info.people} personne${info.people > 1 ? "s" : ""} · ${info.devices} appareil${info.devices > 1 ? "s" : ""}`
-          : "vide",
+          ? t(
+              `${info.people} personne${info.people > 1 ? "s" : ""} · ${info.devices} appareil${info.devices > 1 ? "s" : ""}`,
+              `${info.people} ${info.people > 1 ? "people" : "person"} · ${info.devices} device${info.devices > 1 ? "s" : ""}`
+            )
+          : t("vide", "empty"),
       }
     })
 
-  const [peopleError, setPeopleError] = useState<string | null>(null)
+  // Kept as a kind, so the message follows the language without a new request.
+  const [peopleError, setPeopleError] = useState<"auth" | "failed" | null>(null)
   const refreshPeople = useCallback(
     () =>
       api
@@ -128,9 +134,7 @@ export function App() {
         .catch((e) => {
           setPeople([])
           setPeopleError(
-            e instanceof HttpError && e.status === 401
-              ? "Jeton administrateur requis : saisissez-le dans l'onglet Surveillance."
-              : "Liste indisponible."
+            e instanceof HttpError && e.status === 401 ? "auth" : "failed"
           )
         }),
     [site]
@@ -143,8 +147,11 @@ export function App() {
     } catch (e) {
       toast.error(
         e instanceof HttpError && e.status === 401
-          ? "Jeton administrateur requis (onglet Surveillance)"
-          : "Action impossible"
+          ? t(
+              "Jeton administrateur requis (onglet Surveillance)",
+              "Admin token required (Monitoring tab)"
+            )
+          : t("Action impossible", "Action failed")
       )
     }
     refreshPeople()
@@ -200,8 +207,14 @@ export function App() {
 
   const idleText =
     mode === "enroll"
-      ? "Indiquez votre prénom, puis « Commencer »"
-      : "Appuyez sur « Commencer » et regardez l'écran"
+      ? t(
+          "Indiquez votre prénom, puis « Commencer »",
+          "Enter your first name, then “Start”"
+        )
+      : t(
+          "Appuyez sur « Commencer » et regardez l'écran",
+          "Press “Start” and look at the screen"
+        )
   const stepsMode = view.outcome ? view.mode : mode
   const passiveOff = health?.passive_available === false
 
@@ -211,31 +224,54 @@ export function App() {
       people={people}
       persistent={health?.gallery_persistent}
       disabled={running}
-      error={peopleError}
+      error={
+        peopleError === "auth"
+          ? t(
+              "Jeton administrateur requis : saisissez-le dans l'onglet Surveillance.",
+              "Admin token required: enter it in the Monitoring tab."
+            )
+          : peopleError === "failed"
+            ? t("Liste indisponible.", "List unavailable.")
+            : null
+      }
       onRevokeTrust={(p, keyId) =>
         adminAction(async () => {
           const { revoked } = await api.revokeTrust(site, p.person_id, keyId)
-          if (revoked) toast.success(`Confiance retirée pour ${p.name}`)
+          if (revoked)
+            toast.success(
+              t(
+                `Confiance retirée pour ${p.name}`,
+                `Trust withdrawn for ${p.name}`
+              )
+            )
         })
       }
       onForgetRecent={(p) =>
         adminAction(async () => {
           const { removed } = await api.forgetRecent(site, p.person_id)
           toast.success(
-            `${removed} empreinte${removed > 1 ? "s" : ""} récente${removed > 1 ? "s" : ""} de ${p.name} effacée${removed > 1 ? "s" : ""}`
+            t(
+              `${removed} empreinte${removed > 1 ? "s" : ""} récente${removed > 1 ? "s" : ""} de ${p.name} effacée${removed > 1 ? "s" : ""}`,
+              `${removed} recent template${removed > 1 ? "s" : ""} of ${p.name} erased`
+            )
           )
         })
       }
       onDelete={(p) =>
         adminAction(async () => {
           await api.deletePerson(site, p.person_id)
-          toast.success(`${p.name} supprimé·e, avec ses appareils`)
+          toast.success(
+            t(
+              `${p.name} supprimé·e, avec ses appareils`,
+              `${p.name} deleted, along with their devices`
+            )
+          )
         })
       }
       onClear={() =>
         adminAction(async () => {
           await api.clearGallery(site)
-          toast.success(`Site « ${site} » vidé`)
+          toast.success(t(`Site « ${site} » vidé`, `Site “${site}” cleared`))
         })
       }
     />
@@ -245,12 +281,12 @@ export function App() {
     <div className="min-h-svh bg-muted/40">
       <Tabs value={tab} onValueChange={(v) => setTab(String(v))}>
         <header className="sticky top-0 z-20 border-b bg-background/85 backdrop-blur">
-          <div className="mx-auto flex max-w-6xl items-center gap-2 px-4 py-2.5 sm:gap-3">
+          <div className="mx-auto flex max-w-6xl items-center gap-2 px-4 py-2.5 max-sm:flex-wrap sm:gap-3">
             <div className="flex items-center gap-2.5">
               <span className="grid size-9 place-items-center rounded-lg bg-primary text-primary-foreground">
                 <ScanFaceIcon className="size-5" />
               </span>
-              <h1 className="font-semibold tracking-tight max-[400px]:sr-only">
+              <h1 className="font-semibold tracking-tight whitespace-nowrap max-[400px]:sr-only">
                 Face Unlock
               </h1>
             </div>
@@ -260,11 +296,11 @@ export function App() {
                   render={
                     <Badge
                       variant="outline"
-                      className="font-mono max-sm:hidden"
+                      className="font-mono max-xl:hidden"
                     />
                   }
                 >
-                  {health.model_id.split(":")[0]} · seuil{" "}
+                  {health.model_id.split(":")[0]} · {t("seuil", "threshold")}{" "}
                   {fmt(health.suggested_threshold)}
                 </TooltipTrigger>
                 <TooltipContent>
@@ -272,13 +308,20 @@ export function App() {
                 </TooltipContent>
               </Tooltip>
             ) : healthError ? (
-              <Badge variant="destructive">Service injoignable</Badge>
+              <Badge variant="destructive">
+                {t("Service injoignable", "Service unreachable")}
+              </Badge>
             ) : null}
             <span className="flex-1" />
-            <TabsList>
-              <TabsTrigger value="live">Démo</TabsTrigger>
-              <TabsTrigger value="monitoring">Surveillance</TabsTrigger>
-              <TabsTrigger value="admin">Administration</TabsTrigger>
+            {/* On phones, the tabs take a second row of their own. */}
+            <TabsList className="max-sm:order-last max-sm:w-full">
+              <TabsTrigger value="live">{t("Démo", "Demo")}</TabsTrigger>
+              <TabsTrigger value="monitoring">
+                {t("Surveillance", "Monitoring")}
+              </TabsTrigger>
+              <TabsTrigger value="admin">
+                {t("Administration", "Admin")}
+              </TabsTrigger>
             </TabsList>
             <div className="flex items-center gap-2 max-md:hidden">
               <span
@@ -290,7 +333,10 @@ export function App() {
               <Select
                 items={[
                   ...siteOptions.map((o) => ({ value: o.site, label: o.site })),
-                  { value: MANAGE_SITES, label: "Gérer les sites…" },
+                  {
+                    value: MANAGE_SITES,
+                    label: t("Gérer les sites…", "Manage sites…"),
+                  },
                 ]}
                 value={site}
                 onValueChange={(v) => {
@@ -339,11 +385,12 @@ export function App() {
                     className="gap-2.5 py-2 pl-2 text-muted-foreground"
                   >
                     <Settings2Icon className="size-4" />
-                    Gérer les sites…
+                    {t("Gérer les sites…", "Manage sites…")}
                   </SelectItem>
                 </SelectContent>
               </Select>
             </div>
+            <LangSwitch />
             <ThemeButton />
           </div>
         </header>
@@ -364,7 +411,7 @@ export function App() {
                 {view.poses && <PoseChips poses={view.poses} />}
               </CardContent>
               <div className="flex flex-wrap items-end gap-x-4 gap-y-3 border-t p-3 sm:p-4">
-                <Field label="Action">
+                <Field label={t("Action", "Action")}>
                   <ToggleGroup
                     variant="outline"
                     spacing={0}
@@ -373,22 +420,27 @@ export function App() {
                       v[0] && changeMode(v[0] as SessionMode)
                     }
                     disabled={running}
-                    aria-label="Action"
+                    aria-label={t("Action", "Action")}
                   >
                     <ToggleGroupItem value="identify">
-                      S'identifier
+                      {t("S'identifier", "Identify")}
                     </ToggleGroupItem>
-                    <ToggleGroupItem value="enroll">S'enrôler</ToggleGroupItem>
+                    <ToggleGroupItem value="enroll">
+                      {t("S'enrôler", "Enrol")}
+                    </ToggleGroupItem>
                   </ToggleGroup>
                 </Field>
                 {mode === "enroll" ? (
                   <>
-                    <Field label="Prénom" htmlFor="enroll-name">
+                    <Field
+                      label={t("Prénom", "First name")}
+                      htmlFor="enroll-name"
+                    >
                       <Input
                         id="enroll-name"
                         autoFocus
                         className="w-44"
-                        placeholder="Prénom"
+                        placeholder={t("Prénom", "First name")}
                         autoComplete="off"
                         value={name}
                         disabled={running}
@@ -396,11 +448,14 @@ export function App() {
                         onKeyDown={(e) => e.key === "Enter" && go()}
                       />
                     </Field>
-                    <Field label="Identifiant" htmlFor="enroll-id">
+                    <Field
+                      label={t("Identifiant", "Identifier")}
+                      htmlFor="enroll-id"
+                    >
                       <Input
                         id="enroll-id"
                         className="w-40"
-                        placeholder="facultatif"
+                        placeholder={t("facultatif", "optional")}
                         autoComplete="off"
                         value={personId}
                         disabled={running}
@@ -425,10 +480,10 @@ export function App() {
                     <PlayIcon />
                   )}
                   {running
-                    ? "Arrêter"
+                    ? t("Arrêter", "Stop")
                     : view.outcome
-                      ? "Recommencer"
-                      : "Commencer"}
+                      ? t("Recommencer", "Start again")
+                      : t("Commencer", "Start")}
                 </Button>
               </div>
               {mode === "enroll" ? (
@@ -436,15 +491,17 @@ export function App() {
                   <InfoIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                   <span className="text-muted-foreground">
                     <span className="font-medium text-foreground">
-                      Enrôlement en cercle
+                      {t("Enrôlement en cercle", "Circle enrolment")}
                     </span>{" "}
-                    Regardez l'écran, puis tournez lentement la tête dans toutes
-                    les directions jusqu'à remplir le cercle.
+                    {t(
+                      "Regardez l'écran, puis tournez lentement la tête dans toutes les directions jusqu'à remplir le cercle.",
+                      "Look at the screen, then slowly turn your head in every direction until the circle is full."
+                    )}
                   </span>
                 </div>
               ) : (
                 <div className="border-t p-3 sm:p-4">
-                  <Field label="Preuve de vivacité">
+                  <Field label={t("Preuve de vivacité", "Liveness proof")}>
                     <LivenessPicker
                       value={liveness}
                       onChange={setLiveness}
@@ -490,6 +547,12 @@ export function App() {
               peopleVersion={people}
               disabled={running}
               onTokenSaved={refreshPeople}
+              onSettingsChanged={() =>
+                api
+                  .health()
+                  .then(setHealth)
+                  .catch(() => {})
+              }
               onEnroll={(n, id) => {
                 if (running) return
                 setTab("live")
@@ -537,16 +600,40 @@ function Field({
   )
 }
 
+/** FR / EN switch: changes the interface language (and the server's texts). */
+function LangSwitch() {
+  const t = useT()
+  const { lang, setLang } = useLang()
+  return (
+    <ToggleGroup
+      variant="outline"
+      size="sm"
+      spacing={0}
+      value={[lang]}
+      onValueChange={(v) => v[0] && setLang(v[0] as Lang)}
+      aria-label={t("Langue", "Language")}
+    >
+      <ToggleGroupItem value="fr" lang="fr" aria-label="Français">
+        FR
+      </ToggleGroupItem>
+      <ToggleGroupItem value="en" lang="en" aria-label="English">
+        EN
+      </ToggleGroupItem>
+    </ToggleGroup>
+  )
+}
+
 function ThemeButton() {
+  const t = useT()
   const { theme, setTheme } = useTheme()
   const next =
     theme === "light" ? "dark" : theme === "dark" ? "system" : "light"
   const Icon =
     theme === "light" ? SunIcon : theme === "dark" ? MoonIcon : MonitorIcon
   const label = {
-    light: "Thème clair",
-    dark: "Thème sombre",
-    system: "Thème du système",
+    light: t("Thème clair", "Light theme"),
+    dark: t("Thème sombre", "Dark theme"),
+    system: t("Thème du système", "System theme"),
   }[theme]
   return (
     <Tooltip>

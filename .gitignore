@@ -1,16 +1,12 @@
 target/
-# Gallery and trust (enrolled face templates): never in git.
 /data/
 *.redb
-# ONNX models: published as OCI packages (models/catalog.json), sources in models/SOURCES.md
 models/*.onnx
 models/.*.part
-# Local configuration (paths on this machine, secrets)
 .claude/
 .env
 .env.*
 .DS_Store
-# Python tools (tools/)
 .venv-tools/
 .venv-export/
 __pycache__/

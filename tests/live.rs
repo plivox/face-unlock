@@ -19,6 +19,7 @@ use face_rs::{
     models::recognizer_spec,
     pool::Pool,
     registry::{Catalog, CatalogModel, ModelStore, Pin, Registry},
+    settings::LiveSettings,
     server::{AppState, router},
     trust::{TrustRules, TrustStore},
 };
@@ -42,7 +43,7 @@ fn state(device_token: Option<&str>) -> Arc<AppState> {
     state_with(device_token, true, None)
 }
 
-/// `demo`: `FACE_DEMO=1`; `admin_token`: `FACE_ADMIN_TOKEN`.
+/// `demo`: `FACE_UNLOCK_DEMO=1`; `admin_token`: `FACE_UNLOCK_ADMIN_TOKEN`.
 fn state_with(device_token: Option<&str>, demo: bool, admin_token: Option<&str>) -> Arc<AppState> {
     build_state(device_token, demo, admin_token, None)
 }
@@ -72,7 +73,8 @@ fn build_state(device_token: Option<&str>, demo: bool, admin_token: Option<&str>
         gallery: Gallery::new(pool.model_id.clone()),
         pool,
         signer: Signer::from_seed([3; 32]),
-        live,
+        live: LiveSettings::memory(live),
+        allowed_origins: vec!["https://app.example".into()],
         device_token: device_token.map(str::to_owned),
         demo,
         limiter: Limiter::new(LimitConfig { window_s: 60, max_device_failures: 2, max_person_failures: 0 }),
@@ -234,6 +236,15 @@ async fn enroll_then_identify_with_head_turn() {
     let (_, result) = session(&url, json!({"type": "hello", "site": "s2", "mode": "identify"}),
         head_turn(&lena, &lena_flip)).await;
     assert_eq!(result["reason"], "empty_gallery", "{result}");
+    assert_eq!(result["text"], "Personne n'est enrôlé sur ce site.");
+
+    // In English: instructions and messages follow the `lang` of the hello.
+    let (seen, result) = session(&url, json!({"type": "hello", "site": "s2", "mode": "identify", "lang": "en"}),
+        head_turn(&lena, &lena_flip)).await;
+    assert_eq!(result["text"], "Nobody is enrolled on this site.", "{result}");
+    let hints: Vec<&str> = seen.iter().filter_map(|m| m["hint"].as_str()).collect();
+    assert!(hints.contains(&"Hold the pose…"), "{hints:?}");
+    assert!(!hints.iter().any(|h| h.contains("Tenez") || h.contains("Regardez")), "{hints:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -616,4 +627,110 @@ async fn a_tampered_model_is_refused_and_leaves_nothing() {
     let entry = wait_download(&app, "fake.onnx").await;
     assert!(entry["download"]["error"].as_str().unwrap().contains("manifeste"), "{entry}");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A request with a JSON body and extra headers; returns the status, headers and JSON.
+async fn http_full(
+    app: &Arc<AppState>,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: Option<Value>,
+) -> (u16, axum::http::HeaderMap, Value) {
+    let mut req = axum::http::Request::builder().method(method).uri(path);
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    let body = body.map_or(Body::empty(), |b| Body::from(b.to_string()));
+    let res = router(app.clone()).oneshot(req.body(body).unwrap()).await.unwrap();
+    let (status, headers) = (res.status().as_u16(), res.headers().clone());
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (status, headers, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_admin_api_changes_the_decision_settings_at_run_time() {
+    let app = state_with(None, false, Some("adm"));
+    let auth = [("authorization", "Bearer adm"), ("content-type", "application/json")];
+    let (status, _, _) = http_full(&app, "GET", "/v1/admin/settings", &[], None).await;
+    assert_eq!(status, 401);
+
+    let (_, _, r) = http_full(&app, "GET", "/v1/admin/settings", &auth, None).await;
+    assert_eq!(r["settings"], r["startup"], "{r}");
+    assert_eq!(r["saved"], false);
+
+    let (status, _, r) = http_full(&app, "PATCH", "/v1/admin/settings", &auth,
+                                   Some(json!({"threshold": 0.5, "challenge_steps": 2}))).await;
+    assert_eq!(status, 200, "{r}");
+    assert_eq!((r["settings"]["threshold"].as_f64(), r["settings"]["challenge_steps"].as_u64()), (Some(0.5), Some(2)));
+    assert_eq!(r["saved"], true);
+    // New sessions and /health see them at once.
+    assert_eq!(http(&app, "GET", "/health", None).await.1["suggested_threshold"], 0.5);
+
+    // Validated whole: nothing changes on an invalid value or an unknown field.
+    let (status, _, r) = http_full(&app, "PATCH", "/v1/admin/settings", &auth,
+                                   Some(json!({"margin": 0.2, "passive_frames": 0}))).await;
+    assert_eq!((status, r["detail"].as_str(), r["field"].as_str()), (400, Some("invalid_setting"), Some("passive_frames")));
+    let (status, _, r) = http_full(&app, "PATCH", "/v1/admin/settings", &auth, Some(json!({"model": "sface"}))).await;
+    assert_eq!((status, r["detail"].as_str()), (400, Some("invalid_settings")));
+    let (_, _, r) = http_full(&app, "GET", "/v1/admin/settings", &auth, None).await;
+    assert_eq!(r["settings"]["margin"].as_f64(), r["startup"]["margin"].as_f64());
+
+    let (status, _, r) = http_full(&app, "DELETE", "/v1/admin/settings", &auth, None).await;
+    assert_eq!(status, 200);
+    assert_eq!(r["settings"], r["startup"]);
+    assert_eq!(r["saved"], false);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_allowed_origins_get_cors_and_the_websocket() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let app = state_with(None, true, None);
+    // CORS preflight: the listed origin is allowed, another one is not.
+    let preflight = |origin: &'static str| {
+        [("origin", origin), ("access-control-request-method", "PATCH"), ("access-control-request-headers", "authorization")]
+    };
+    let (_, h, _) = http_full(&app, "OPTIONS", "/v1/admin/settings", &preflight("https://app.example"), None).await;
+    assert_eq!(h.get("access-control-allow-origin").map(|v| v.to_str().unwrap()), Some("https://app.example"));
+    let (_, h, _) = http_full(&app, "OPTIONS", "/v1/admin/settings", &preflight("https://evil.example"), None).await;
+    assert!(h.get("access-control-allow-origin").is_none());
+    // The API descriptions are served.
+    let (status, h, _) = http_full(&app, "GET", "/openapi.yaml", &[], None).await;
+    assert_eq!((status, h["content-type"].to_str().unwrap()), (200, "application/yaml; charset=utf-8"));
+
+    // WebSocket: an unlisted origin is refused; a listed one, the service's own and none are accepted.
+    let url = serve(app).await;
+    let connect = |origin: Option<String>| {
+        let url = url.clone();
+        async move {
+            let mut req = url.into_client_request().unwrap();
+            if let Some(o) = origin {
+                req.headers_mut().insert("origin", o.parse().unwrap());
+            }
+            tokio_tungstenite::connect_async(req).await.map(|_| ()).map_err(|e| e.to_string())
+        }
+    };
+    let err = connect(Some("https://evil.example".into())).await.unwrap_err();
+    assert!(err.contains("403"), "{err}");
+    connect(Some("https://app.example".into())).await.unwrap();
+    let own = format!("http://{}", url.trim_start_matches("ws://").trim_end_matches("/v1/live"));
+    connect(Some(own)).await.unwrap();
+    connect(None).await.unwrap();
+}
+
+#[test]
+fn every_route_is_in_the_openapi_description() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let server = std::fs::read_to_string(root.join("src/server.rs")).unwrap();
+    let spec = std::fs::read_to_string(root.join("docs/openapi.yaml")).unwrap();
+    let routes: Vec<&str> = server
+        .split(".route(\"")
+        .skip(1)
+        .filter_map(|s| s.split('"').next())
+        .filter(|r| !r.starts_with("/demo"))
+        .collect();
+    assert!(routes.len() >= 15, "{routes:?}");
+    for r in routes {
+        assert!(spec.contains(&format!("\n  {r}:\n")), "{r} missing from docs/openapi.yaml");
+    }
 }

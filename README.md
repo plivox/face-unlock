@@ -29,7 +29,7 @@ target/release/face-rs pull-models
 **3. Start** in demo mode:
 
 ```bash
-FACE_DEMO=1 target/release/face-rs
+FACE_UNLOCK_DEMO=1 target/release/face-rs
 ```
 
 Then open <http://127.0.0.1:8092/demo/> in Safari or Chrome and allow the camera:
@@ -40,9 +40,9 @@ Then open <http://127.0.0.1:8092/demo/> in Safari or Chrome and allow the camera
 **To try EdgeFace** (more accurate, non-commercial licence), set the recognizer for both commands:
 
 ```bash
-export FACE_RECOGNIZER=edgeface_base
+export FACE_UNLOCK_RECOGNIZER=edgeface_base
 target/release/face-rs pull-models
-FACE_DEMO=1 target/release/face-rs
+FACE_UNLOCK_DEMO=1 target/release/face-rs
 ```
 
 All options are in [Configuration](docs/configuration.md).
@@ -52,7 +52,7 @@ All options are in [Configuration](docs/configuration.md).
 A distroless image (linux/amd64 and linux/arm64, non-root, no shell) is published on `ghcr.io/plivox/face-unlock`:
 
 ```bash
-docker run -p 8092:8092 -e FACE_DEMO=1 -v face-models:/models -v face-data:/data ghcr.io/plivox/face-unlock
+docker run -p 8092:8092 -e FACE_UNLOCK_DEMO=1 -v face-models:/models -v face-data:/data ghcr.io/plivox/face-unlock
 ```
 
 On first start the service downloads the models it needs into the `face-models` volume; the gallery lives in `face-data`. To build it yourself: `docker build -t face-unlock .`.
@@ -63,7 +63,7 @@ Each [release](https://github.com/plivox/face-unlock/releases) has an archive pe
 
 ```bash
 ./face-rs pull-models
-FACE_DEMO=1 ./face-rs
+FACE_UNLOCK_DEMO=1 ./face-rs
 ```
 
 ## Documentation
@@ -74,7 +74,7 @@ FACE_DEMO=1 ./face-rs
 | [How it works](docs/how-it-works.md) | identification, enrolment in a circle, liveness modes, rate limiting, device trust, template update |
 | [Verifying assertions](docs/assertions.md) | the assertion format and how to check it (Node.js example) |
 | [Models](docs/models.md) | published model packages, the catalog, downloading, licences |
-| [API reference](docs/api.md) | every route and WebSocket message |
+| [API reference](docs/api.md) | every route and WebSocket message, with [OpenAPI](docs/openapi.yaml) and [AsyncAPI](docs/asyncapi.yaml) descriptions |
 | [Development](docs/development.md) | tests, timings, pitfalls |
 | [Production](docs/production.md) | what changes before going to production |
 | [ADRs](docs/adr/) | model choice, liveness, model distribution |

@@ -2,10 +2,13 @@
 
 Reference of the HTTP and WebSocket API of the `face-rs` service. To run the service and choose its options, see [Configuration](configuration.md); for the choice of model and liveness, ADRs [0001](adr/0001-face-recognition-model.md) and [0002](adr/0002-liveness.md).
 
+Machine-readable descriptions, to generate a client or check an integration: [openapi.yaml](openapi.yaml) (OpenAPI 3.1, HTTP routes) and [asyncapi.yaml](asyncapi.yaml) (AsyncAPI 3.0, the `/v1/live` WebSocket). The service also serves them at `GET /openapi.yaml` and `GET /asyncapi.yaml`. A test checks that every route of the service is in the OpenAPI file.
+
 - [Overview](#overview)
 - [Authentication of calls](#authentication-of-calls)
 - [HTTP routes](#http-routes)
 - [Administration](#administration-v1admin)
+- [Browser apps on another origin](#browser-apps-on-another-origin)
 - [WebSocket `/v1/live`](#websocket-v1live)
 - [Signed assertion](#signed-assertion)
 - [Attempt limit](#attempt-limit)
@@ -32,15 +35,20 @@ Reference of the HTTP and WebSocket API of the `face-rs` service. To run the ser
 | DELETE | `/v1/admin/people/{person_id}?site=` | Deletes a person, their templates and devices | admin token |
 | DELETE | `/v1/admin/people/{person_id}/recent?site=` | Clears their recent templates | admin token |
 | DELETE | `/v1/admin/people/{person_id}/devices/{key_id}?site=` | Withdraws a device's trust | admin token |
+| GET | `/v1/admin/settings` | Decision settings in use and at startup | admin token |
+| PATCH | `/v1/admin/settings` | Changes some decision settings, at once | admin token |
+| DELETE | `/v1/admin/settings` | Back to the startup settings | admin token |
+| GET | `/openapi.yaml`, `/asyncapi.yaml` | API descriptions | open |
 | GET | `/demo/` | Demo app | demo only |
 
 The service listens on `127.0.0.1:8092` by default: it is meant to stay behind the application's server, on the internal network. Responses are JSON (UTF-8), except `/metrics`. Scores are cosine similarities (−1 to 1) or probabilities (0 to 1); coordinates are in pixels of the image sent.
 
 ## Authentication of calls
 
-- **Devices:** if `FACE_DEVICE_TOKEN` is set, the `hello` message of `/v1/live` must contain it (`device_token`). Otherwise any client can open a session; the service says so at startup.
-- **Administration and monitoring:** `/v1/admin/*`, `/v1/stats` and `/metrics` require the header `Authorization: Bearer <FACE_ADMIN_TOKEN>` (`401 admin_token_required` otherwise). Without `FACE_ADMIN_TOKEN`, these routes only answer in demo mode (`FACE_DEMO=1`), without a token; outside demo mode they answer `404`. Enrolment from the camera requires the same token in the `hello` (`admin_token`), except in demo mode. The token is shared: the log does not say which administrator acted.
-- **Demo:** `FACE_DEMO=1` opens enrolment from the camera without a token, the choice of liveness mode per session, and administration without a token if `FACE_ADMIN_TOKEN` is not set. Never in production.
+- **Devices:** if `FACE_UNLOCK_DEVICE_TOKEN` is set, the `hello` message of `/v1/live` must contain it (`device_token`). Otherwise any client can open a session; the service says so at startup.
+- **Administration and monitoring:** `/v1/admin/*`, `/v1/stats` and `/metrics` require the header `Authorization: Bearer <FACE_UNLOCK_ADMIN_TOKEN>` (`401 admin_token_required` otherwise). Without `FACE_UNLOCK_ADMIN_TOKEN`, these routes only answer in demo mode (`FACE_UNLOCK_DEMO=1`), without a token; outside demo mode they answer `404`. Enrolment from the camera requires the same token in the `hello` (`admin_token`), except in demo mode. The token is shared: the log does not say which administrator acted.
+- **Browser origin:** with `FACE_UNLOCK_ALLOWED_ORIGINS` set, a browser opening `/v1/live` from another origin than the service's own and the listed ones gets `403 origin_not_allowed` (see [Browser apps on another origin](#browser-apps-on-another-origin)).
+- **Demo:** `FACE_UNLOCK_DEMO=1` opens enrolment from the camera without a token, the choice of liveness mode per session, and administration without a token if `FACE_UNLOCK_ADMIN_TOKEN` is not set. Never in production.
 
 The device ID (`device`) is only **claimed** by the client. To **prove** it, the client sends a public key (`device_key`) and signs a random number with the matching private key (see [Device proof](#device-proof)). Only a proven device can earn the trust that lightens the check (see [Device trust](#device-trust)).
 
@@ -82,7 +90,7 @@ curl -s http://127.0.0.1:8092/health
 | `limits` | Attempt limit (0: no limit). |
 | `key_id` | ID of the signing key (`kid` of the assertions). |
 | `engine` | Inference engine: `tract` (default, pure Rust) or `onnxruntime` (built with `--features ort`). |
-| `gallery_persistent` | `true` if the gallery is stored in a database (`FACE_DB`), `false` if it is lost on restart. |
+| `gallery_persistent` | `true` if the gallery is stored in a database (`FACE_UNLOCK_DB`), `false` if it is lost on restart. |
 
 ### `GET /v1/keys`
 
@@ -90,7 +98,7 @@ curl -s http://127.0.0.1:8092/health
 { "keys": [{ "kid": "1354b691", "alg": "Ed25519", "public_key": "<32 bytes in base64url>" }] }
 ```
 
-Without `FACE_SIGNING_KEY`, the key is drawn at random at startup: assertions issued before a restart no longer verify.
+Without `FACE_UNLOCK_SIGNING_KEY`, the key is drawn at random at startup: assertions issued before a restart no longer verify.
 
 ### `POST /v1/analyze`
 
@@ -132,7 +140,7 @@ Errors: `400 invalid_image`, `413` (image too large), `503 busy` (all workers bu
 Detailed monitoring for a dashboard. Same content as the demo's « Surveillance » tab.
 
 ```bash
-curl -s -H "Authorization: Bearer $FACE_ADMIN_TOKEN" http://127.0.0.1:8092/v1/stats
+curl -s -H "Authorization: Bearer $FACE_UNLOCK_ADMIN_TOKEN" http://127.0.0.1:8092/v1/stats
 ```
 
 ```json
@@ -181,10 +189,10 @@ The same counters in the Prometheus text format (`text/plain; version=0.0.4`), s
 
 ## Administration (`/v1/admin/*`)
 
-All these routes require `Authorization: Bearer <FACE_ADMIN_TOKEN>`; the people routes take the site as a parameter (`?site=…`). Each change is logged as a security event (target `face::security`) and counted in `/v1/stats`. Enrolment goes through the WebSocket (see [`hello`](#hello-client-to-server)).
+All these routes require `Authorization: Bearer <FACE_UNLOCK_ADMIN_TOKEN>`; the people routes take the site as a parameter (`?site=…`). Each change is logged as a security event (target `face::security`) and counted in `/v1/stats`. Enrolment goes through the WebSocket (see [`hello`](#hello-client-to-server)).
 
 ```bash
-curl -H "Authorization: Bearer $FACE_ADMIN_TOKEN" "http://127.0.0.1:8092/v1/admin/people?site=agence-lausanne"
+curl -H "Authorization: Bearer $FACE_UNLOCK_ADMIN_TOKEN" "http://127.0.0.1:8092/v1/admin/people?site=agence-lausanne"
 ```
 
 ### `GET /v1/admin/sites`
@@ -200,7 +208,7 @@ A site does not need to be created: it exists as soon as its first person is enr
 
 ### `GET /v1/admin/models`
 
-The engine, the active recognition model (with the applied and default thresholds), the detector, passive liveness, the known recognition models and whether they are in `FACE_MODELS_DIR`, and the catalog of published models:
+The engine, the active recognition model (with the applied and default thresholds), the detector, passive liveness, the known recognition models and whether they are in `FACE_UNLOCK_MODELS_DIR`, and the catalog of published models:
 
 ```json
 {
@@ -220,16 +228,16 @@ The engine, the active recognition model (with the applied and default threshold
 }
 ```
 
-The model is chosen at startup (`FACE_RECOGNIZER`): changing it means enrolling everyone again, because templates from two models cannot be compared.
+The model is chosen at startup (`FACE_UNLOCK_RECOGNIZER`): changing it means enrolling everyone again, because templates from two models cannot be compared.
 
-`catalog` lists the models of [models/catalog.json](../models/catalog.json), published as OCI packages (see [Published models](#published-models)): `version` and `digest` are the pinned version (`null` until it is published), `present` says whether the file is in `FACE_MODELS_DIR`, and `download` gives the state of the last download since startup (`null` if there was none): `running`, `done` or `failed` (with `error`).
+`catalog` lists the models of [models/catalog.json](../models/catalog.json), published as OCI packages (see [Published models](#published-models)): `version` and `digest` are the pinned version (`null` until it is published), `present` says whether the file is in `FACE_UNLOCK_MODELS_DIR`, and `download` gives the state of the last download since startup (`null` if there was none): `running`, `done` or `failed` (with `error`).
 
 ### `POST /v1/admin/models/{file}/download`
 
-Downloads a catalog model missing from `FACE_MODELS_DIR`, at its pinned version, in the background. Answers `202` with the download state, to follow in `GET /v1/admin/models`:
+Downloads a catalog model missing from `FACE_UNLOCK_MODELS_DIR`, at its pinned version, in the background. Answers `202` with the download state, to follow in `GET /v1/admin/models`:
 
 ```bash
-curl -s -X POST -H "Authorization: Bearer $FACE_ADMIN_TOKEN" \
+curl -s -X POST -H "Authorization: Bearer $FACE_UNLOCK_ADMIN_TOKEN" \
   http://127.0.0.1:8092/v1/admin/models/face_recognition_sface_2021dec.onnx/download
 ```
 
@@ -284,6 +292,59 @@ Clears a person's recent templates; their enrolment templates stay. Response: `{
 
 Withdraws a device's trust for this person: it goes back to the `new` level. Response: `{ "revoked": true }`.
 
+### `GET /v1/admin/settings`
+
+The decision settings in use (`settings`), the startup values from the environment variables (`startup`), whether they were changed and saved (`saved`), and whether the change survives a restart (`persistent`, `false` with `FACE_UNLOCK_DB=:memory:`):
+
+```json
+{
+  "settings": { "threshold": 0.45, "margin": 0.1, "liveness": "both", "passive_threshold": 0.9, "passive_frames": 3, "challenge_steps": 1 },
+  "startup":  { "threshold": 0.39, "margin": 0.1, "liveness": "challenge", "passive_threshold": 0.9, "passive_frames": 3, "challenge_steps": 1 },
+  "saved": true, "persistent": true
+}
+```
+
+### `PATCH /v1/admin/settings`
+
+Changes the settings given, and only those:
+
+```bash
+curl -s -X PATCH -H "Authorization: Bearer $FACE_UNLOCK_ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"threshold": 0.45, "liveness": "both"}' http://127.0.0.1:8092/v1/admin/settings
+```
+
+| Setting | Range | Environment variable at startup |
+|---|---|---|
+| `threshold` | 0 to 1 | `FACE_UNLOCK_THRESHOLD` (default: the model's) |
+| `margin` | 0 to 1 | `FACE_UNLOCK_MARGIN` |
+| `liveness` | `challenge`, `shadow`, `auto`, `passive`, `both` | `FACE_UNLOCK_LIVENESS` |
+| `passive_threshold` | 0 to 1 | `FACE_UNLOCK_PASSIVE_THRESHOLD` |
+| `passive_frames` | 1 to 10 | `FACE_UNLOCK_PASSIVE_FRAMES` |
+| `challenge_steps` | 1 or 2 | `FACE_UNLOCK_CHALLENGE_STEPS` |
+
+The change is checked whole before any of it applies. New sessions use it at once; a session in progress keeps the settings it started with. It is saved in the gallery database (`FACE_UNLOCK_DB`) and applied again at the next start, over the environment variables; each change is logged as a security event. Answers the same report as `GET`, or:
+
+| Status | `detail` | Case |
+|---|---|---|
+| 400 | `invalid_settings` | unreadable body or unknown field |
+| 400 | `invalid_setting` (+ `field`) | a value out of its range |
+| 409 | `passive_liveness_unavailable` | a passive mode without the MiniFASNet models |
+
+The recognition model is not a setting: templates from two models cannot be compared, so changing it means enrolling everyone again. It stays a startup choice (`FACE_UNLOCK_RECOGNIZER`).
+
+### `DELETE /v1/admin/settings`
+
+Forgets the saved settings and goes back to the startup values. Answers the same report as `GET`.
+
+## Browser apps on another origin
+
+The demo app is served by the service itself. A web app hosted elsewhere (`https://app.example.com`) that calls the service from the browser needs its origin in `FACE_UNLOCK_ALLOWED_ORIGINS` (comma separated, exact origins):
+
+- **HTTP routes:** the service answers CORS requests from those origins (methods `GET`, `POST`, `PATCH`, `DELETE`; headers `Authorization`, `Content-Type`). Without the variable, it sends no CORS headers, and only same-origin pages or servers can call it.
+- **`/v1/live`:** a browser always sends `Origin` when opening a WebSocket, and CORS does not apply to it. With the variable set, the service accepts only its own origin and the listed ones (`403 origin_not_allowed` otherwise, logged as a security event). Clients without `Origin` (a server, a mobile app) are not concerned. Without the variable, any origin may connect: the session itself is protected by the tokens in the `hello`, not by cookies.
+
+The admin token in a browser is visible to whoever uses that browser: for an app used by employees, call `/v1/admin/*` from your own server rather than from the page.
+
 ## WebSocket `/v1/live`
 
 One connection is one identification session (or one enrolment). The client sends the front camera's frames; the server guides the person and returns a result.
@@ -324,13 +385,14 @@ client                                   server
 | `type` | yes | `"hello"` |
 | `site` | yes | Gallery to search (1:N identification per site). |
 | `device` | no | Device ID, for the attempt limit and monitoring (`unknown` by default). |
-| `device_token` | if `FACE_DEVICE_TOKEN` | Shared device token. |
+| `device_token` | if `FACE_UNLOCK_DEVICE_TOKEN` | Shared device token. |
 | `device_key` | no | The device's ECDSA P-256 public key (`raw` format, 65 bytes, base64url): see [Device proof](#device-proof). |
 | `mode` | no | `identify` (default) or `enroll` (demo, or with `admin_token`). |
 | `name` | with `enroll` | First name of the person to enrol. |
 | `person_id` | no, with `enroll` | The person's ID in the caller's system (employee number…), 1 to 64 characters among `A-Z a-z 0-9 . _ -`. The assertion carries it in `sub`. Same ID: the person is completed and their first name updated. Without it, the person is found by first name or gets `pNNN`. |
-| `admin_token` | for `enroll` outside demo | `FACE_ADMIN_TOKEN`. |
+| `admin_token` | for `enroll` outside demo | `FACE_UNLOCK_ADMIN_TOKEN`. |
 | `liveness` | no | Demo only: liveness mode of this session. |
+| `lang` | no | Language of `hint`, of the challenge `text` and of the result `text`: `fr` (default) or `en`. |
 
 ### `ready` (server to client)
 
@@ -376,7 +438,7 @@ The reply to each frame:
 | `faces`, `face` | Faces seen; box and 5 landmarks of the largest. |
 | `yaw`, `pitch` | Head orientation (see `/v1/analyze`). |
 | `liveness` | Passive score of this frame, if it was computed. |
-| `hint` | Instruction to display, in French. |
+| `hint` | Instruction to display, in the `lang` of the `hello` (French by default). |
 | `progress.captures` / `needed` | Frontal captures collected / needed. |
 | `progress.step`, `steps`, `dir` | Current movement (from 0), number of movements, direction (`left`, `right`: **their** left, **their** right). |
 | `progress.armed` | `false` between two movements: the head must come back to the centre. |
@@ -454,7 +516,7 @@ With `too_many_attempts`, the `retry_after_s` field gives the remaining delay.
 | `spoof_suspected` | The passive score sees a photo or a screen (`auto`, `passive`, `both` modes). |
 | `too_many_attempts` | Too many recent failures for this device or this person. |
 
-`text` is a sentence ready to display (in French), pointing to the PIN code when useful.
+`text` is a sentence ready to display, in the `lang` of the `hello` (French by default), pointing to the PIN code when useful.
 
 ### Liveness modes
 
@@ -508,10 +570,10 @@ const claims = valid ? JSON.parse(Buffer.from(payload, "base64url").toString("ut
 
 ## Attempt limit
 
-Failed identifications are counted over a sliding window (`FACE_LIMIT_WINDOW_S`, 15 min by default):
+Failed identifications are counted over a sliding window (`FACE_UNLOCK_LIMIT_WINDOW_S`, 15 min by default):
 
-- **per device** (`FACE_LIMIT_DEVICE`, 5): the device gets `too_many_attempts` right at the `hello`;
-- **per targeted person** (`FACE_LIMIT_PERSON`, 3): the person recognised before the decision; the session stops as soon as they are recognised, from any device.
+- **per device** (`FACE_UNLOCK_LIMIT_DEVICE`, 5): the device gets `too_many_attempts` right at the `hello`;
+- **per targeted person** (`FACE_UNLOCK_LIMIT_PERSON`, 3): the person recognised before the decision; the session stops as soon as they are recognised, from any device.
 
 Failures are: every rejection except `empty_gallery` and `too_many_attempts`, and a session cut after the captures started. A success clears the counter of the device and that of the recognised person. The counters are up to date before the client receives the result.
 
@@ -522,11 +584,11 @@ After a **safe** identification, the session's template (the mean of the frontal
 Conditions, all required:
 
 - a successful head movement in the session (not in `auto` without a gesture, nor in `passive`);
-- a score of at least the threshold + 0.2, and a lead of at least twice `FACE_MARGIN` over the second candidate;
+- a score of at least the threshold + 0.2, and a lead of at least twice `FACE_UNLOCK_MARGIN` over the second candidate;
 - a similarity of at least the threshold + 0.2 to **an anchor**: a recent template is not enough, so a profile cannot drift step by step towards another face;
-- at least `FACE_UPDATE_INTERVAL_S` (10 min) since the last addition for this person.
+- at least `FACE_UNLOCK_UPDATE_INTERVAL_S` (10 min) since the last addition for this person.
 
-At most `FACE_UPDATE_RECENT` (4) recent templates per person: the oldest leaves when a new one comes in. `FACE_UPDATE_RECENT=0` disables the update. Each addition is logged as a security event and counted (`template_added`).
+At most `FACE_UNLOCK_UPDATE_RECENT` (4) recent templates per person: the oldest leaves when a new one comes in. `FACE_UNLOCK_UPDATE_RECENT=0` disables the update. Each addition is logged as a security event and counted (`template_added`).
 
 ## Device proof
 
@@ -547,13 +609,13 @@ One entry per person + proven device pair, stored with the gallery. Only success
 |---|---|---|
 | `new` | device never seen for this person, or trust withdrawn | head movement |
 | `known` | at least 3 successes | head movement |
-| `trusted` | at least `FACE_TRUST_SUCCESSES` (10) successes, on at least `FACE_TRUST_DAYS` (3) different days | **passive score first**: no gesture if the median of 3 frames is clear, head movement otherwise |
+| `trusted` | at least `FACE_UNLOCK_TRUST_SUCCESSES` (10) successes, on at least `FACE_UNLOCK_TRUST_DAYS` (3) different days | **passive score first**: no gesture if the median of 3 frames is clear, head movement otherwise |
 
 - Only in `challenge` mode (the service's mode): in `shadow` (pilot) and `both`, trust changes nothing.
-- **Spot check:** about one trusted session in `1 / FACE_TRUST_SPOT_CHECK` (one in five) still asks for the movement.
-- **Trust withdrawn** (back to `new`): on the first failure targeting the person from this device, on a suspicious frame on the device (for all people), on the person's lockout (on all their devices), after `FACE_TRUST_EXPIRY_DAYS` (30) days without use, or by an administrator.
+- **Spot check:** about one trusted session in `1 / FACE_UNLOCK_TRUST_SPOT_CHECK` (one in five) still asks for the movement.
+- **Trust withdrawn** (back to `new`): on the first failure targeting the person from this device, on a suspicious frame on the device (for all people), on the person's lockout (on all their devices), after `FACE_UNLOCK_TRUST_EXPIRY_DAYS` (30) days without use, or by an administrator.
 - Each move to `trusted` and each withdrawal is logged as a security event (`device_trusted`, `trust_revoked`).
-- `FACE_TRUST=0` disables the lighter check; the device proof remains.
+- `FACE_UNLOCK_TRUST=0` disables the lighter check; the device proof remains.
 
 ## Errors
 
@@ -561,12 +623,13 @@ One entry per person + proven device pair, stored with the gallery. Only success
 
 | Status | `detail` |
 |---|---|
-| 400 | `invalid_image` |
+| 400 | `invalid_image`, `invalid_settings`, `invalid_setting` (+ `field`) |
 | 401 | `admin_token_required` |
+| 403 | `origin_not_allowed` (`/v1/live` from an origin not allowed) |
 | 404 | `not_found` (administration closed), `unknown_person`, `unknown_model` |
-| 409 | `model_not_published`, `model_present`, `download_running` |
+| 409 | `model_not_published`, `model_present`, `download_running`, `passive_liveness_unavailable` |
 | 503 | `busy` |
-| 500 | `worker_failed` |
+| 500 | `worker_failed`, `settings_not_saved` |
 
 **WebSocket:** before `ready`, the server may answer `{ "type": "error", "detail": "<code>" }` and close:
 

@@ -1,0 +1,747 @@
+openapi: 3.1.0
+info:
+  title: face-rs API
+  version: 0.2.0
+  license:
+    name: MIT
+    identifier: MIT
+  description: |
+    HTTP API of the face-rs service (live face authentication). The live
+    session itself runs over the WebSocket `/v1/live`, described in
+    `asyncapi.yaml`. Prose reference: docs/api.md.
+
+    Admin and monitoring routes (`/v1/admin/*`, `/v1/stats`, `/metrics`) need
+    `Authorization: Bearer <FACE_UNLOCK_ADMIN_TOKEN>`. Without
+    `FACE_UNLOCK_ADMIN_TOKEN`, they only answer in demo mode
+    (`FACE_UNLOCK_DEMO=1`), without a token, and answer 404 otherwise.
+
+    Browser apps on another origin need that origin in
+    `FACE_UNLOCK_ALLOWED_ORIGINS` (CORS).
+servers:
+  - url: http://127.0.0.1:8092
+    description: Default listen address (internal network only)
+tags:
+  - name: service
+    description: Status, keys and analysis
+  - name: live
+    description: Live authentication (WebSocket)
+  - name: monitoring
+    description: Counters and lockouts
+  - name: admin
+    description: Sites, people, devices, models and settings
+  - name: docs
+    description: These API descriptions
+
+paths:
+  /health:
+    get:
+      tags: [service]
+      operationId: getHealth
+      summary: Status, model and decision settings
+      responses:
+        "200":
+          description: The service is up.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+
+  /v1/keys:
+    get:
+      tags: [service]
+      operationId: getKeys
+      summary: Public keys of the assertions
+      responses:
+        "200":
+          description: Ed25519 public keys.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Keys" }
+
+  /v1/analyze:
+    post:
+      tags: [service]
+      operationId: analyzeImage
+      summary: Analyse one image (largest face, quality, template, passive score)
+      description: For tools and tests; authentication goes through `/v1/live`. 5 MB and 4096 px per side at most.
+      requestBody:
+        required: true
+        content:
+          image/jpeg:
+            schema: { type: string, contentMediaType: image/jpeg }
+          image/png:
+            schema: { type: string, contentMediaType: image/png }
+          application/octet-stream:
+            schema: { type: string, contentMediaType: application/octet-stream }
+      responses:
+        "200":
+          description: Analysis; `face`, `quality` and `embedding` are null without a face.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Analysis" }
+        "400": { $ref: "#/components/responses/Error" }
+        "413":
+          description: Image too large.
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/live:
+    get:
+      tags: [live]
+      operationId: openLiveSession
+      summary: Live authentication session (WebSocket upgrade)
+      description: |
+        Upgrades to a WebSocket. The messages are described in `asyncapi.yaml`
+        (`GET /asyncapi.yaml`). With `FACE_UNLOCK_ALLOWED_ORIGINS` set, a browser
+        `Origin` must be the service's own or a listed one.
+      responses:
+        "101":
+          description: Switching to the WebSocket protocol.
+        "403": { $ref: "#/components/responses/Error" }
+
+  /v1/stats:
+    get:
+      tags: [monitoring]
+      operationId: getStats
+      summary: Detailed monitoring (sessions, security events, passive scores, devices, lockouts)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Counters since startup.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Stats" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /metrics:
+    get:
+      tags: [monitoring]
+      operationId: getMetrics
+      summary: Prometheus counters
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: "`face_sessions_total`, `face_security_events_total`, `face_passive_front`, `face_passive_turn`."
+          content:
+            text/plain:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/sites:
+    get:
+      tags: [admin]
+      operationId: listSites
+      summary: Sites with at least one person or device
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The sites and their counts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sites]
+                properties:
+                  sites:
+                    type: array
+                    items: { $ref: "#/components/schemas/SiteInfo" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/models:
+    get:
+      tags: [admin]
+      operationId: getModels
+      summary: Engine, active model, detector, passive liveness, known recognizers and the published catalog
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Models and their files.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModelsInfo" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/models/{file}/download:
+    post:
+      tags: [admin]
+      operationId: downloadModel
+      summary: Download a published model at its pinned version
+      description: |
+        Starts the download in the background of a catalog model missing from
+        `FACE_UNLOCK_MODELS_DIR`; follow it in `GET /v1/admin/models`. The model
+        is used at the next start.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: file
+          in: path
+          required: true
+          schema: { type: string, examples: [edgeface_base.onnx] }
+      responses:
+        "202":
+          description: Download started.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [file, download]
+                properties:
+                  file: { type: string }
+                  download: { $ref: "#/components/schemas/ModelDownload" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404":
+          description: "`unknown_model`, or admin closed (`not_found`)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: "`model_not_published`, `model_present` or `download_running`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/admin/settings:
+    get:
+      tags: [admin]
+      operationId: getSettings
+      summary: Decision settings in use and at startup
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SettingsReport" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [admin]
+      operationId: updateSettings
+      summary: Change some decision settings
+      description: |
+        Only the fields given change; the change is validated whole before any
+        of it applies. New sessions use it at once, sessions in progress keep
+        their settings. Saved in the gallery database. The recognition model is
+        not a setting: changing it means enrolling everyone again.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SettingsPatch" }
+      responses:
+        "200":
+          description: Settings after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SettingsReport" }
+        "400":
+          description: "`invalid_settings` (unreadable body or unknown field) or `invalid_setting` with the `field` out of range."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`passive_liveness_unavailable`: a passive mode without the MiniFASNet models."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [admin]
+      operationId: resetSettings
+      summary: Back to the startup settings (environment variables)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Settings after the reset.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SettingsReport" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/people:
+    get:
+      tags: [admin]
+      operationId: listPeople
+      summary: People of a site, with their proven devices
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+      responses:
+        "200":
+          description: The site's people.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [site, people]
+                properties:
+                  site: { type: string }
+                  people:
+                    type: array
+                    items: { $ref: "#/components/schemas/Person" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [admin]
+      operationId: clearSite
+      summary: Clear a whole site (people and devices)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+      responses:
+        "200":
+          description: What was deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted_people, deleted_devices]
+                properties:
+                  deleted_people: { type: integer }
+                  deleted_devices: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/people/{person_id}:
+    delete:
+      tags: [admin]
+      operationId: deletePerson
+      summary: Delete a person, their templates and devices (right to erasure)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/PersonId"
+        - $ref: "#/components/parameters/Site"
+      responses:
+        "200":
+          description: Deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted, deleted_devices]
+                properties:
+                  deleted: { type: boolean }
+                  deleted_devices: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+        "404":
+          description: "`unknown_person`, or admin closed (`not_found`)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/admin/people/{person_id}/recent:
+    delete:
+      tags: [admin]
+      operationId: forgetRecentTemplates
+      summary: Clear a person's recent templates (the enrolment ones stay)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/PersonId"
+        - $ref: "#/components/parameters/Site"
+      responses:
+        "200":
+          description: How many were removed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [removed]
+                properties:
+                  removed: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/people/{person_id}/devices/{key_id}:
+    delete:
+      tags: [admin]
+      operationId: revokeDeviceTrust
+      summary: Withdraw a device's trust for this person (back to `new`)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/PersonId"
+        - name: key_id
+          in: path
+          required: true
+          schema: { type: string, examples: [k-19ae10e94310] }
+        - $ref: "#/components/parameters/Site"
+      responses:
+        "200":
+          description: Revoked.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revoked]
+                properties:
+                  revoked: { type: boolean }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /openapi.yaml:
+    get:
+      tags: [docs]
+      operationId: getOpenApi
+      summary: This description
+      responses:
+        "200":
+          description: OpenAPI 3.1 document.
+          content:
+            application/yaml:
+              schema: { type: string }
+
+  /asyncapi.yaml:
+    get:
+      tags: [docs]
+      operationId: getAsyncApi
+      summary: Description of the `/v1/live` WebSocket
+      responses:
+        "200":
+          description: AsyncAPI 3.0 document.
+          content:
+            application/yaml:
+              schema: { type: string }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: "`FACE_UNLOCK_ADMIN_TOKEN`."
+
+  parameters:
+    Site:
+      name: site
+      in: query
+      required: true
+      schema: { type: string, examples: [agence-lausanne] }
+    PersonId:
+      name: person_id
+      in: path
+      required: true
+      schema: { type: string, pattern: "^[A-Za-z0-9._-]{1,64}$", examples: [E-1042] }
+
+  responses:
+    Error:
+      description: "Error: `{ \"detail\": \"<code>\" }`."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          type: string
+          description: |
+            `invalid_image`, `admin_token_required`, `not_found`, `unknown_person`,
+            `unknown_model`, `model_not_published`, `model_present`,
+            `download_running`, `invalid_settings`, `invalid_setting`,
+            `passive_liveness_unavailable`, `settings_not_saved`,
+            `origin_not_allowed`, `busy`, `worker_failed`.
+        field:
+          type: string
+          description: With `invalid_setting`, the setting out of range.
+
+    LivenessMode:
+      type: string
+      enum: [challenge, shadow, auto, passive, both]
+      description: |
+        `challenge` head turn; `shadow` head turn, passive score measured
+        without deciding; `auto` passive score, head turn if doubtful;
+        `passive` passive score alone; `both` head turn and passive score.
+
+    Limits:
+      type: object
+      properties:
+        window_s: { type: integer }
+        max_device_failures: { type: integer, description: "0: no limit" }
+        max_person_failures: { type: integer, description: "0: no limit" }
+
+    Health:
+      type: object
+      required: [status, model_id, engine, suggested_threshold, margin, liveness]
+      properties:
+        status: { type: string, const: ok }
+        model_id: { type: string, description: "Recognition model and hash of its weights.", examples: ["edgeface_base:2fe24dc0775e"] }
+        engine: { type: string, enum: [tract, onnxruntime] }
+        suggested_threshold: { type: number, description: Similarity threshold to accept a person. }
+        margin: { type: number, description: Minimum lead over the second candidate. }
+        license: { type: string }
+        liveness: { $ref: "#/components/schemas/LivenessMode" }
+        passive_available: { type: boolean, description: MiniFASNet models present. }
+        passive_threshold: { type: number }
+        passive_frames: { type: integer }
+        limits: { $ref: "#/components/schemas/Limits" }
+        workers: { type: integer }
+        threads_per_worker: { type: integer }
+        key_id: { type: string, description: ID of the signing key (`kid` of the assertions). }
+        gallery_persistent: { type: boolean }
+        trust:
+          type: object
+          properties:
+            enabled: { type: boolean }
+            successes: { type: integer }
+            days: { type: integer }
+            spot_check: { type: number }
+            expiry_days: { type: integer }
+
+    Keys:
+      type: object
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items:
+            type: object
+            required: [kid, alg, public_key]
+            properties:
+              kid: { type: string }
+              alg: { type: string, const: Ed25519 }
+              public_key: { type: string, description: Raw 32-byte key, base64url. }
+
+    Box:
+      type: object
+      properties:
+        x: { type: number }
+        y: { type: number }
+        w: { type: number }
+        h: { type: number }
+
+    Analysis:
+      type: object
+      required: [model_id, faces_count]
+      properties:
+        model_id: { type: string }
+        faces_count: { type: integer }
+        face:
+          type: [object, "null"]
+          properties:
+            box: { $ref: "#/components/schemas/Box" }
+            landmarks:
+              type: array
+              description: Left eye, right eye, nose, left and right mouth corners (image as sent).
+              items: { type: array, items: { type: number }, minItems: 2, maxItems: 2 }
+            score: { type: number }
+        quality:
+          type: [object, "null"]
+          properties:
+            ok: { type: boolean }
+            issues:
+              type: array
+              items: { type: string, enum: [too_small, low_confidence, blurry, too_dark, too_bright, not_frontal, tilted] }
+            face_px: { type: number }
+            det_score: { type: number }
+            sharpness: { type: number }
+            brightness: { type: number }
+            yaw: { type: number, description: Positive when the person turns to their left. }
+            pitch: { type: number, description: About 0.4 to 0.5 when frontal. }
+            roll_deg: { type: number }
+        embedding:
+          type: [array, "null"]
+          description: 512 values (128 with SFace), unit norm.
+          items: { type: number }
+        liveness:
+          type: [number, "null"]
+          description: Passive score; null without the MiniFASNet models.
+        timings_ms:
+          type: object
+          additionalProperties: { type: number }
+
+    Stats:
+      type: object
+      properties:
+        liveness: { $ref: "#/components/schemas/LivenessMode" }
+        passive_threshold: { type: number }
+        limits: { $ref: "#/components/schemas/Limits" }
+        sessions:
+          type: array
+          items:
+            type: object
+            properties:
+              mode: { type: string, enum: [identify, enroll] }
+              liveness: { type: string }
+              outcome: { type: string, description: "`accepted`, `enrolled`, `interrupted` or a rejection reason." }
+              count: { type: integer }
+        security_events:
+          type: object
+          additionalProperties: { type: integer }
+        passive_scores:
+          type: object
+          description: Median passive score per session, cumulative counts per bound of `buckets`, as in Prometheus.
+          properties:
+            buckets: { type: array, items: { type: number } }
+            front: { type: object }
+            turn: { type: object }
+        devices:
+          type: array
+          items:
+            type: object
+            properties:
+              site: { type: string }
+              device: { type: string }
+              sessions: { type: integer }
+              accepted: { type: integer }
+              spoof_suspected: { type: integer }
+              passive_median: { type: [number, "null"] }
+              passive_p10: { type: [number, "null"] }
+        blocked:
+          type: array
+          items:
+            type: object
+            properties:
+              kind: { type: string, enum: [device, person] }
+              site: { type: string }
+              id: { type: string }
+              retry_after_s: { type: integer }
+
+    SiteInfo:
+      type: object
+      required: [site, people, templates, recent, devices, trusted_devices]
+      properties:
+        site: { type: string }
+        people: { type: integer }
+        templates: { type: integer }
+        recent: { type: integer }
+        devices: { type: integer }
+        trusted_devices: { type: integer }
+
+    ModelFile:
+      type: object
+      properties:
+        file: { type: string }
+        present: { type: boolean }
+        size_bytes: { type: [integer, "null"] }
+
+    ModelDownload:
+      type: [object, "null"]
+      description: Last download since startup; null if none.
+      properties:
+        state: { type: string, enum: [running, done, failed] }
+        received_bytes: { type: integer }
+        total_bytes: { type: integer }
+        error: { type: [string, "null"] }
+
+    CatalogModel:
+      type: object
+      properties:
+        file: { type: string }
+        role: { type: string, enum: [detector, recognizer, liveness] }
+        license: { type: string, description: SPDX identifier or NOASSERTION. }
+        description: { type: string }
+        package: { type: string, examples: [ghcr.io/plivox/face-unlock/sface] }
+        version: { type: [string, "null"], description: Pinned version; null until published. }
+        digest: { type: [string, "null"] }
+        present: { type: boolean }
+        size_bytes: { type: [integer, "null"] }
+        download: { $ref: "#/components/schemas/ModelDownload" }
+
+    ModelsInfo:
+      type: object
+      properties:
+        engine: { type: string }
+        workers: { type: integer }
+        threads_per_worker: { type: integer }
+        active:
+          type: object
+          properties:
+            name: { type: string }
+            file: { type: string }
+            model_id: { type: string }
+            license: { type: string }
+            threshold: { type: number }
+            default_threshold: { type: number }
+            margin: { type: number }
+        detector: { $ref: "#/components/schemas/ModelFile" }
+        passive_liveness:
+          type: object
+          properties:
+            available: { type: boolean }
+            threshold: { type: number }
+            frames: { type: integer }
+            models:
+              type: array
+              items:
+                allOf:
+                  - $ref: "#/components/schemas/ModelFile"
+                  - type: object
+                    properties:
+                      crop_scale: { type: number }
+        recognizers:
+          type: array
+          items:
+            allOf:
+              - $ref: "#/components/schemas/ModelFile"
+              - type: object
+                properties:
+                  name: { type: string }
+                  license: { type: string }
+                  default_threshold: { type: number }
+                  active: { type: boolean }
+        catalog:
+          type: array
+          items: { $ref: "#/components/schemas/CatalogModel" }
+
+    DeviceTrust:
+      type: object
+      properties:
+        key_id: { type: string }
+        level: { type: string, enum: [new, known, trusted] }
+        successes: { type: integer }
+        days: { type: integer }
+        passive_successes: { type: integer }
+        first_seen: { type: integer, description: Unix seconds. }
+        last_seen: { type: integer, description: Unix seconds. }
+
+    Person:
+      type: object
+      properties:
+        person_id: { type: string }
+        name: { type: string }
+        templates: { type: integer, description: Enrolment templates. }
+        recent: { type: integer, description: Templates added after safe identifications. }
+        devices:
+          type: array
+          items: { $ref: "#/components/schemas/DeviceTrust" }
+
+    Settings:
+      type: object
+      required: [threshold, margin, liveness, passive_threshold, passive_frames, challenge_steps]
+      properties:
+        threshold: { type: number, minimum: 0, maximum: 1, description: Similarity threshold to accept a person. }
+        margin: { type: number, minimum: 0, maximum: 1, description: Minimum lead over the second candidate. }
+        liveness: { $ref: "#/components/schemas/LivenessMode" }
+        passive_threshold: { type: number, minimum: 0, maximum: 1, description: Median passive score to reach. }
+        passive_frames: { type: integer, minimum: 1, maximum: 10, description: Frontal frames whose median decides. }
+        challenge_steps: { type: integer, minimum: 1, maximum: 2, description: Head turns in the challenge. }
+
+    SettingsPatch:
+      type: object
+      additionalProperties: false
+      description: Any subset of the settings.
+      properties:
+        threshold: { type: number, minimum: 0, maximum: 1 }
+        margin: { type: number, minimum: 0, maximum: 1 }
+        liveness: { $ref: "#/components/schemas/LivenessMode" }
+        passive_threshold: { type: number, minimum: 0, maximum: 1 }
+        passive_frames: { type: integer, minimum: 1, maximum: 10 }
+        challenge_steps: { type: integer, minimum: 1, maximum: 2 }
+
+    SettingsReport:
+      type: object
+      required: [settings, startup, saved, persistent]
+      properties:
+        settings: { $ref: "#/components/schemas/Settings" }
+        startup:
+          $ref: "#/components/schemas/Settings"
+          description: Values from the environment variables.
+        saved: { type: boolean, description: Changed settings are saved and survive a restart. }
+        persistent: { type: boolean, description: "False with `FACE_UNLOCK_DB=:memory:`: changes are lost on restart." }

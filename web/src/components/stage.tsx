@@ -2,6 +2,7 @@ import { useEffect, useRef, type RefObject } from "react"
 import { CheckIcon, ShieldAlertIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { useLang, useT, type Lang } from "@/lib/i18n"
 import { minutes, REASONS } from "@/lib/labels"
 import type { LiveView } from "@/hooks/use-live-session"
 import { FaceRing, type RingCenter } from "@/components/face-ring"
@@ -23,6 +24,8 @@ export function Stage({
   passiveThreshold,
   idleText,
 }: StageProps) {
+  const t = useT()
+  const { lang } = useLang()
   const overlay = useRef<HTMLCanvasElement>(null)
   const frame = view.frame
   const running = view.status === "running" || view.status === "connecting"
@@ -59,7 +62,7 @@ export function Stage({
         ? "warn"
         : "none"
   const liveness = running ? frame?.liveness : null
-  const outcome = view.outcome ? describe(view.outcome) : null
+  const outcome = view.outcome ? describe(view.outcome, lang) : null
   const center: RingCenter = outcome
     ? outcome.ok
       ? "ok"
@@ -103,9 +106,15 @@ export function Stage({
                 ? "bg-amber-700/90"
                 : "bg-red-700/90"
           )}
-          title="Vivacité passive (MiniFASNet) : probabilité d'un visage réel"
+          title={t(
+            "Vivacité passive (MiniFASNet) : probabilité d'un visage réel",
+            "Passive liveness (MiniFASNet): probability of a real face"
+          )}
         >
-          Vivacité {Math.round(liveness * 100)} %
+          {t(
+            `Vivacité ${Math.round(liveness * 100)} %`,
+            `Liveness ${Math.round(liveness * 100)}%`
+          )}
         </div>
       )}
 
@@ -148,7 +157,10 @@ export function Stage({
           !cameraActive &&
           !cameraError && (
             <p className="mt-0.5 text-sm opacity-70">
-              La caméra s'allumera au démarrage.
+              {t(
+                "La caméra s'allumera au démarrage.",
+                "The camera will turn on when you start."
+              )}
             </p>
           )
         )}
@@ -158,31 +170,49 @@ export function Stage({
 }
 
 /** The result message: title, text, and whether it succeeded. */
-function describe(outcome: NonNullable<LiveView["outcome"]>) {
+function describe(outcome: NonNullable<LiveView["outcome"]>, lang: Lang) {
+  const t = (fr: string, en: string) => (lang === "fr" ? fr : en)
   if (outcome.type === "error") {
-    return { ok: false, title: "Session refusée", text: outcome.detail }
+    return {
+      ok: false,
+      title: t("Session refusée", "Session refused"),
+      text: outcome.detail,
+    }
   }
   if (outcome.status === "accepted") {
     return {
       ok: true,
-      title: `Bonjour ${outcome.person.name}`,
-      text: "Identité confirmée",
+      title: t(
+        `Bonjour ${outcome.person.name}`,
+        `Hello ${outcome.person.name}`
+      ),
+      text: t("Identité confirmée", "Identity confirmed"),
     }
   }
   if (outcome.status === "enrolled") {
     return {
       ok: true,
-      title: `${outcome.person.name} enrôlé·e`,
-      text: `${outcome.templates} empreintes enregistrées. Vous pouvez maintenant vous identifier.`,
+      title: t(
+        `${outcome.person.name} enrôlé·e`,
+        `${outcome.person.name} enrolled`
+      ),
+      text: t(
+        `${outcome.templates} empreintes enregistrées. Vous pouvez maintenant vous identifier.`,
+        `${outcome.templates} templates saved. You can now identify yourself.`
+      ),
     }
   }
   return {
     ok: false,
-    title: REASONS[outcome.reason] ?? "Non reconnu",
+    title:
+      REASONS[outcome.reason]?.[lang] ?? t("Non reconnu", "Not recognised"),
     text:
       outcome.text +
       (outcome.retry_after_s
-        ? ` Réessayez dans ${minutes(outcome.retry_after_s)}.`
+        ? t(
+            ` Réessayez dans ${minutes(outcome.retry_after_s)}.`,
+            ` Try again in ${minutes(outcome.retry_after_s)}.`
+          )
         : ""),
   }
 }

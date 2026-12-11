@@ -114,7 +114,7 @@ SFace int8 is not faster with onnxruntime on this CPU (6.3 ms vs 5.9 ms for the 
 
 ### 4. Smoke test of the service with EdgeFace Base
 
-`FACE_RECOGNIZER=edgeface_base`, suggested threshold 0.39. Same person (mirrored, darker, half size): scores 0.970–0.978. Different person: 0.122. 7–10 ms per request.
+`FACE_UNLOCK_RECOGNIZER=edgeface_base`, suggested threshold 0.39. Same person (mirrored, darker, half size): scores 0.970–0.978. Different person: 0.122. 7–10 ms per request.
 
 ### 5. More enrolment photos
 
@@ -155,7 +155,7 @@ The false-accept rate among site members is 0.035 % in every row, identical for 
 
 ## Consequences
 
-- The prototype and the calibration tooling support every model through `FACE_RECOGNIZER`. Switching after the licence and calibration decisions is a configuration change plus re-enrolment.
+- The prototype and the calibration tooling support every model through `FACE_UNLOCK_RECOGNIZER`. Switching after the licence and calibration decisions is a configuration change plus re-enrolment.
 - The legal review gains one item: a commercial licence for EdgeFace Base, if we want its accuracy.
 - The non-commercial ONNX files (EdgeFace, AdaFace) stay in the test project for evaluation only. They must not be shipped to production until the licence question is settled.
 - None of this addresses **presentation attacks** (a printed photo or a screen held up to the camera). Liveness is decided separately in [ADR 0002](0002-liveness.md): an active head-turn challenge, optionally combined with passive liveness (MiniFASNet).

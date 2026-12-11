@@ -5,6 +5,8 @@ target
 data
 out
 docs
+!docs/openapi.yaml
+!docs/asyncapi.yaml
 tools
 tests
 models/*.onnx

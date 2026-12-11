@@ -73,7 +73,7 @@ jobs:
           mkdir -p "dist/$name"
           bin=face-rs; [[ "${{ runner.os }}" == Windows ]] && bin=face-rs.exe
           cp "target/${{ matrix.target }}/release/$bin" README.md LICENSE "dist/$name/"
-          # web/dist: the service's default FACE_WEB_DIR, when run from the archive folder.
+          # web/dist: the service's default FACE_UNLOCK_WEB_DIR, when run from the archive folder.
           mkdir -p "dist/$name/web" && cp -r webdist "dist/$name/web/dist"
           cd dist
           if [[ "${{ runner.os }}" == Windows ]]; then

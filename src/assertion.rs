@@ -28,13 +28,13 @@ impl Signer {
         Self { key, key_id }
     }
 
-    /// Key taken from FACE_SIGNING_KEY (32 bytes in base64url), otherwise a random
+    /// Key taken from FACE_UNLOCK_SIGNING_KEY (32 bytes in base64url), otherwise a random
     /// key, valid until restart.
     pub fn from_env() -> Result<(Self, bool)> {
-        match std::env::var("FACE_SIGNING_KEY") {
+        match std::env::var("FACE_UNLOCK_SIGNING_KEY") {
             Ok(v) => {
-                let bytes = URL_SAFE_NO_PAD.decode(v.trim()).context("FACE_SIGNING_KEY : base64url attendu")?;
-                let seed: [u8; 32] = bytes.try_into().map_err(|_| anyhow::anyhow!("FACE_SIGNING_KEY : 32 octets attendus"))?;
+                let bytes = URL_SAFE_NO_PAD.decode(v.trim()).context("FACE_UNLOCK_SIGNING_KEY : base64url attendu")?;
+                let seed: [u8; 32] = bytes.try_into().map_err(|_| anyhow::anyhow!("FACE_UNLOCK_SIGNING_KEY : 32 octets attendus"))?;
                 Ok((Self::from_seed(seed), true))
             }
             Err(_) => {

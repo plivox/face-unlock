@@ -12,7 +12,7 @@ Enrolment goes through the same WebSocket (`mode: "enroll"`), in demo mode or wi
 
 1. **Framing:** a single face, of good quality, looking straight ahead (|yaw| ≤ 0.22).
 2. **Before:** 2 frontal templates. Their mean yaw is the **reference**, because YuNet's landmarks have a bias of their own for each face: a frontal photo can give +0.17.
-3. **Challenge:** **one** head movement, left or right at random, of at least 0.25 from the reference, **held for 0.3 s**, within 8 s. With `FACE_CHALLENGE_STEPS=2` there are two movements, with a return to the centre in between. The second one adds almost nothing: a prepared video already had one chance in two of matching the order.
+3. **Challenge:** **one** head movement, left or right at random, of at least 0.25 from the reference, **held for 0.3 s**, within 8 s. With `FACE_UNLOCK_CHALLENGE_STEPS=2` there are two movements, with a return to the centre in between. The second one adds almost nothing: a prepared video already had one chance in two of matching the order.
 4. **After:** 1 frontal template.
 5. **Decision:** the same person is recognised before and after the challenge, each time above the threshold, with a margin of 0.10 over the second candidate. Only the site's people are compared.
 
@@ -20,13 +20,13 @@ Enrolment goes through the same WebSocket (`mode: "enroll"`), in demo mode or wi
 
 ## Passive liveness
 
-A small model (MiniFASNet) looks at each frontal frame and estimates the probability that it is a real face, not a photo or a filmed screen. It asks for no gesture and costs about 2 ms per frame. Four modes are chosen with `FACE_LIVENESS`, or per session in the demo:
+A small model (MiniFASNet) looks at each frontal frame and estimates the probability that it is a real face, not a photo or a filmed screen. It asks for no gesture and costs about 2 ms per frame. Four modes are chosen with `FACE_UNLOCK_LIVENESS`, or per session in the demo:
 
 | Mode | Gesture asked | Accepted if |
 |---|---|---|
 | `challenge` (default) | a head movement | the movement is made |
 | `shadow` | a head movement | the movement is made; the passive score is **measured without deciding** (log, `/metrics`) |
-| `auto` | only if the passive score is doubtful | the median of the last 3 frontal frames reaches `FACE_PASSIVE_THRESHOLD` (0.90); otherwise the head movement takes over |
+| `auto` | only if the passive score is doubtful | the median of the last 3 frontal frames reaches `FACE_UNLOCK_PASSIVE_THRESHOLD` (0.90); otherwise the head movement takes over |
 | `passive` | never | the median of the last 3 frontal frames reaches the threshold (sliding window); otherwise `spoof_suspected` after 8 s |
 | `both` | a head movement | the movement is made **and** the medians of the frontal frames and of the movement frames reach the threshold (a tilted screen shows its reflections) |
 
@@ -59,7 +59,7 @@ During identification the browser proves the device: it keeps a **non-extractabl
 
 ## Template update
 
-After a safe identification (head turn done, score of at least the threshold + 0.2, a clear lead over the second candidate), the session's template is added to the person's **recent** templates: 4 at most, the oldest leaving, one every 10 minutes at most. The enrolment templates remain **anchors**: a new template must look like one of them (threshold + 0.2), not just like a recent one, so that the profile cannot drift towards another face. The profile thus follows small changes (glasses, beard, a different phone from the enrolment one). The result says what happened (`template_update`), each addition is logged as a security event, and the admin tab can clear a person's recent templates. They are stored with the rest of the gallery (`FACE_DB`).
+After a safe identification (head turn done, score of at least the threshold + 0.2, a clear lead over the second candidate), the session's template is added to the person's **recent** templates: 4 at most, the oldest leaving, one every 10 minutes at most. The enrolment templates remain **anchors**: a new template must look like one of them (threshold + 0.2), not just like a recent one, so that the profile cannot drift towards another face. The profile thus follows small changes (glasses, beard, a different phone from the enrolment one). The result says what happened (`template_update`), each addition is logged as a security event, and the admin tab can clear a person's recent templates. They are stored with the rest of the gallery (`FACE_UNLOCK_DB`).
 
 ## Progress and logs
 

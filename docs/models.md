@@ -23,12 +23,12 @@ The ONNX files are not in git. The CI ([.github/workflows/models.yml](../.github
 On a new machine, before the first start:
 
 ```bash
-target/release/face-rs pull-models          # detector, FACE_RECOGNIZER's model, MiniFASNet
+target/release/face-rs pull-models          # detector, FACE_UNLOCK_RECOGNIZER's model, MiniFASNet
 target/release/face-rs pull-models --all    # every model of the catalog (about 560 MB)
 target/release/face-rs pull-models edgeface-xs          # by package or file name
 ```
 
-In a container, `FACE_PULL_MODELS=1` (set by the image) does the same at startup, into the `/models` volume.
+In a container, `FACE_UNLOCK_PULL_MODELS=1` (set by the image) does the same at startup, into the `/models` volume.
 
 Once the service runs, the **Administration** tab downloads a missing model with one click; it is used at the next start. Without the interface:
 

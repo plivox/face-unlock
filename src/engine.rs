@@ -61,7 +61,7 @@ mod imp {
 
     impl Model {
         /// `threads` is ignored: tract computes on one core per call; the
-        /// parallelism comes from the workers (`FACE_WORKERS`).
+        /// parallelism comes from the workers (`FACE_UNLOCK_WORKERS`).
         pub fn load(_: &Engine, path: &Path, _input: &str, _threads: usize) -> Result<Self> {
             let proto = tract_onnx::onnx()
                 .model_for_path(path)

@@ -294,7 +294,7 @@ pub enum StartError {
 }
 
 pub struct ModelStore {
-    /// The service's models directory (FACE_MODELS_DIR).
+    /// The service's models directory (FACE_UNLOCK_MODELS_DIR).
     pub dir: PathBuf,
     pub catalog: Catalog,
     pub registry: Registry,

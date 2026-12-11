@@ -40,7 +40,7 @@ export interface Health {
   workers: number
   threads_per_worker: number
   key_id: string
-  /** Gallery stored in a database (FACE_DB), otherwise lost on restart. */
+  /** Gallery stored in a database (FACE_UNLOCK_DB), otherwise lost on restart. */
   gallery_persistent: boolean
   trust?: {
     enabled: boolean
@@ -244,16 +244,44 @@ export interface Stats {
 
 export class HttpError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  /** The service's error body, `{ detail, field? }`, when there is one. */
+  body: { detail?: string; field?: string } | null
+  constructor(
+    status: number,
+    message: string,
+    body: { detail?: string; field?: string } | null = null
+  ) {
     super(message)
     this.status = status
+    this.body = body
   }
 }
 
 async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, init)
-  if (!r.ok) throw new HttpError(r.status, `${r.status} ${r.statusText}`)
+  if (!r.ok) {
+    const body = await r.json().catch(() => null)
+    throw new HttpError(r.status, `${r.status} ${r.statusText}`, body)
+  }
   return r.json() as Promise<T>
+}
+
+/** Decision settings that can change while the service runs. */
+export interface Settings {
+  threshold: number
+  margin: number
+  liveness: LivenessMode
+  passive_threshold: number
+  passive_frames: number
+  challenge_steps: number
+}
+
+/** `GET /v1/admin/settings`: in use, at startup, saved or not. */
+export interface SettingsReport {
+  settings: Settings
+  startup: Settings
+  saved: boolean
+  persistent: boolean
 }
 
 /** A site, with its counts (`GET /v1/admin/sites`). */
@@ -330,11 +358,16 @@ export interface ModelsInfo {
 export const ADMIN_TOKEN_KEY = "face-admin-token"
 
 /** Call to the administration API, with the token if it has been entered. */
-function admin<T>(method: string, path: string) {
+function admin<T>(method: string, path: string, body?: unknown) {
   const token = sessionStorage.getItem(ADMIN_TOKEN_KEY)
+  const headers: Record<string, string> = token
+    ? { Authorization: `Bearer ${token}` }
+    : {}
+  if (body !== undefined) headers["Content-Type"] = "application/json"
   return getJson<T>(path, {
     method,
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
   })
 }
 
@@ -345,6 +378,10 @@ export const api = {
   health: () => getJson<Health>("/health"),
   sites: () => admin<{ sites: SiteInfo[] }>("GET", "/v1/admin/sites"),
   models: () => admin<ModelsInfo>("GET", "/v1/admin/models"),
+  settings: () => admin<SettingsReport>("GET", "/v1/admin/settings"),
+  updateSettings: (patch: Partial<Settings>) =>
+    admin<SettingsReport>("PATCH", "/v1/admin/settings", patch),
+  resetSettings: () => admin<SettingsReport>("DELETE", "/v1/admin/settings"),
   downloadModel: (file: string) =>
     admin<{ file: string; download: ModelDownload }>(
       "POST",

@@ -8,6 +8,7 @@ import {
   type HistogramData,
   type Stats,
 } from "@/lib/api"
+import { useLang, useT } from "@/lib/i18n"
 import { fmt, LIVENESS, minutes, OUTCOMES, SECURITY_EVENTS } from "@/lib/labels"
 import { AdminTokenCard } from "@/components/admin-token"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -41,6 +42,8 @@ const TOKEN_KEY = ADMIN_TOKEN_KEY
 const REFRESH_MS = 5000
 
 export function Monitoring({ active }: { active: boolean }) {
+  const t = useT()
+  const { lang } = useLang()
   const [stats, setStats] = useState<Stats | null>(null)
   const [error, setError] = useState<"token" | "closed" | string | null>(null)
   const [token, setToken] = useState(
@@ -72,8 +75,8 @@ export function Monitoring({ active }: { active: boolean }) {
   useEffect(() => {
     if (!active) return
     load()
-    const t = setInterval(load, REFRESH_MS)
-    return () => clearInterval(t)
+    const timer = setInterval(load, REFRESH_MS)
+    return () => clearInterval(timer)
   }, [active, load])
 
   if (error === "token") {
@@ -83,10 +86,12 @@ export function Monitoring({ active }: { active: boolean }) {
     return (
       <Alert className="mx-auto max-w-lg">
         <LockIcon />
-        <AlertTitle>Surveillance fermée</AlertTitle>
+        <AlertTitle>{t("Surveillance fermée", "Monitoring closed")}</AlertTitle>
         <AlertDescription>
-          Hors démo, définissez FACE_ADMIN_TOKEN pour ouvrir /v1/stats et
-          /metrics.
+          {t(
+            "Hors démo, définissez FACE_UNLOCK_ADMIN_TOKEN pour ouvrir /v1/stats et /metrics.",
+            "Outside the demo, set FACE_UNLOCK_ADMIN_TOKEN to open /v1/stats and /metrics."
+          )}
         </AlertDescription>
       </Alert>
     )
@@ -115,97 +120,135 @@ export function Monitoring({ active }: { active: boolean }) {
   ).sort((a, b) => b[1] - a[1])
 
   const devices = stats.devices.length
+  const maxDevice = stats.limits.max_device_failures || "∞"
+  const maxPerson = stats.limits.max_person_failures || "∞"
+  const period = minutes(stats.limits.window_s)
   const maxOutcome = Math.max(1, ...outcomes.map(([, n]) => n))
 
   return (
     <div className="space-y-4">
       {error && (
         <Alert variant="destructive">
-          <AlertTitle>Actualisation impossible</AlertTitle>
+          <AlertTitle>
+            {t("Actualisation impossible", "Could not refresh")}
+          </AlertTitle>
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h2 className="mr-1 text-2xl font-semibold tracking-tight">
-          Surveillance
+          {t("Surveillance", "Monitoring")}
         </h2>
         <Badge variant="outline">
-          Vivacité : {LIVENESS[stats.liveness]?.label ?? stats.liveness}
+          {t("Vivacité :", "Liveness:")}{" "}
+          {LIVENESS[stats.liveness]?.label[lang] ?? stats.liveness}
         </Badge>
         <Badge variant="outline">
-          Seuil passif {fmt(stats.passive_threshold)}
+          {t("Seuil passif", "Passive threshold")}{" "}
+          {fmt(stats.passive_threshold)}
         </Badge>
         <Badge variant="outline">
-          Limite : {stats.limits.max_device_failures || "∞"} par appareil,{" "}
-          {stats.limits.max_person_failures || "∞"} par personne, sur{" "}
-          {minutes(stats.limits.window_s)}
+          {t(
+            `Limite : ${maxDevice} par appareil, ${maxPerson} par personne, sur ${period}`,
+            `Limit: ${maxDevice} per device, ${maxPerson} per person, over ${period}`
+          )}
         </Badge>
         <span className="flex-1" />
         <Button variant="outline" onClick={refresh} disabled={loading}>
-          <RefreshCwIcon className={loading ? "animate-spin" : ""} /> Actualiser
+          <RefreshCwIcon className={loading ? "animate-spin" : ""} />{" "}
+          {t("Actualiser", "Refresh")}
         </Button>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Kpi
-          label="Identifications"
+          label={t("Identifications", "Identifications")}
           value={total}
-          hint={`${devices} appareil${devices > 1 ? "s" : ""}`}
+          hint={t(
+            `${devices} appareil${devices > 1 ? "s" : ""}`,
+            `${devices} device${devices === 1 ? "" : "s"}`
+          )}
         />
         <Kpi
-          label="Acceptées"
-          value={total ? `${Math.round((accepted / total) * 100)} %` : "—"}
-          hint={`${accepted} sur ${total}`}
+          label={t("Acceptées", "Accepted")}
+          value={
+            total
+              ? t(
+                  `${Math.round((accepted / total) * 100)} %`,
+                  `${Math.round((accepted / total) * 100)}%`
+                )
+              : "—"
+          }
+          hint={t(`${accepted} sur ${total}`, `${accepted} of ${total}`)}
         />
         <Kpi
-          label="Images suspectes"
+          label={t("Images suspectes", "Suspicious frames")}
           value={spoof}
           hint={
             spoof
-              ? `${spoof} session${spoof > 1 ? "s" : ""} refusée${spoof > 1 ? "s" : ""}`
-              : "Aucune image suspecte"
+              ? t(
+                  `${spoof} session${spoof > 1 ? "s" : ""} refusée${spoof > 1 ? "s" : ""}`,
+                  `${spoof} session${spoof === 1 ? "" : "s"} refused`
+                )
+              : t("Aucune image suspecte", "No suspicious frames")
           }
           tone={spoof ? "bad" : undefined}
         />
         <Kpi
-          label="Blocages en cours"
+          label={t("Blocages en cours", "Active lockouts")}
           value={stats.blocked.length}
-          hint="Après trop d'échecs, seul le code PIN reste possible jusqu'à la fin du délai."
+          hint={t(
+            "Après trop d'échecs, seul le code PIN reste possible jusqu'à la fin du délai.",
+            "After too many failures, only the PIN code works until the lockout ends."
+          )}
           tone={stats.blocked.length ? "bad" : undefined}
         />
       </div>
 
       <Card>
         <CardHeader>
-          <CardTitle>Score passif par session</CardTitle>
+          <CardTitle>
+            {t("Score passif par session", "Passive score per session")}
+          </CardTitle>
           <CardAction className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground max-md:hidden">
             <span className="flex items-center gap-1.5">
-              <span className="size-2.5 rounded-[3px] bg-blue-500" /> au-dessus
-              du seuil
+              <span className="size-2.5 rounded-[3px] bg-blue-500" />{" "}
+              {t("au-dessus du seuil", "above the threshold")}
             </span>
             <span className="flex items-center gap-1.5">
               <span className="size-2.5 rounded-[3px] bg-blue-500/35" />{" "}
-              au-dessous
+              {t("au-dessous", "below")}
             </span>
             <span className="flex items-center gap-1.5">
               <span className="h-3 border-l-2 border-dashed border-amber-400" />{" "}
-              seuil {fmt(stats.passive_threshold)}
+              {t("seuil", "threshold")} {fmt(stats.passive_threshold)}
             </span>
-            <span>Les tranches ne sont pas de même largeur.</span>
+            <span>
+              {t(
+                "Les tranches ne sont pas de même largeur.",
+                "The bins are not all the same width."
+              )}
+            </span>
           </CardAction>
         </CardHeader>
         <CardContent className="grid gap-4 lg:grid-cols-2">
           <ScorePanel
-            title="Vrais visages"
-            description="Médiane par session acceptée. En mode Témoin, c'est la distribution qui sert à fixer le seuil sur les vrais téléphones."
+            title={t("Vrais visages", "Real faces")}
+            description={t(
+              "Médiane par session acceptée. En mode Témoin, c'est la distribution qui sert à fixer le seuil sur les vrais téléphones.",
+              "Median per accepted session. In Shadow mode, this is the distribution used to set the threshold on real phones."
+            )}
             buckets={stats.passive_scores.buckets}
             front={stats.passive_scores.front.accepted}
             turn={stats.passive_scores.turn.accepted}
             threshold={stats.passive_threshold}
           />
           <ScorePanel
-            title="Autres sessions"
-            description="Refus, interruptions et attaques : on espère les voir à gauche du seuil."
+            title={t("Autres sessions", "Other sessions")}
+            description={t(
+              "Refus, interruptions et attaques : on espère les voir à gauche du seuil.",
+              "Rejections, interruptions and attacks: ideally they sit left of the threshold."
+            )}
             buckets={stats.passive_scores.buckets}
             front={stats.passive_scores.front.not_accepted}
             turn={stats.passive_scores.turn.not_accepted}
@@ -217,7 +260,9 @@ export function Monitoring({ active }: { active: boolean }) {
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle>Résultats des identifications</CardTitle>
+            <CardTitle>
+              {t("Résultats des identifications", "Identification results")}
+            </CardTitle>
           </CardHeader>
           <CardContent>
             {outcomes.length ? (
@@ -228,7 +273,7 @@ export function Monitoring({ active }: { active: boolean }) {
                       <span
                         className={cn("size-2 rounded-full", outcomeColor(k))}
                       />
-                      <span className="flex-1">{OUTCOMES[k] ?? k}</span>
+                      <span className="flex-1">{OUTCOMES[k]?.[lang] ?? k}</span>
                       <span className="font-medium tabular-nums">{n}</span>
                     </div>
                     <div className="h-1.5 overflow-hidden rounded-full bg-muted">
@@ -247,7 +292,9 @@ export function Monitoring({ active }: { active: boolean }) {
         </Card>
         <Card>
           <CardHeader>
-            <CardTitle>Événements de sécurité</CardTitle>
+            <CardTitle>
+              {t("Événements de sécurité", "Security events")}
+            </CardTitle>
           </CardHeader>
           <CardContent>
             {Object.keys(stats.security_events).length ? (
@@ -259,7 +306,7 @@ export function Monitoring({ active }: { active: boolean }) {
                       key={k}
                       className="flex items-center justify-between py-2 first:pt-0 last:pb-0"
                     >
-                      <span>{SECURITY_EVENTS[k] ?? k}</span>
+                      <span>{SECURITY_EVENTS[k]?.[lang] ?? k}</span>
                       <span className="font-medium tabular-nums">{n}</span>
                     </li>
                   ))}
@@ -274,27 +321,33 @@ export function Monitoring({ active }: { active: boolean }) {
       {stats.blocked.length > 0 && (
         <Card>
           <CardHeader>
-            <CardTitle>Blocages en cours</CardTitle>
+            <CardTitle>{t("Blocages en cours", "Active lockouts")}</CardTitle>
             <CardDescription>
-              Après trop d'échecs, seul le code PIN reste possible jusqu'à la
-              fin du délai.
+              {t(
+                "Après trop d'échecs, seul le code PIN reste possible jusqu'à la fin du délai.",
+                "After too many failures, only the PIN code works until the lockout ends."
+              )}
             </CardDescription>
           </CardHeader>
           <CardContent>
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Type</TableHead>
-                  <TableHead>Site</TableHead>
-                  <TableHead>Identifiant</TableHead>
-                  <TableHead className="text-right">Fin dans</TableHead>
+                  <TableHead>{t("Type", "Type")}</TableHead>
+                  <TableHead>{t("Site", "Site")}</TableHead>
+                  <TableHead>{t("Identifiant", "Identifier")}</TableHead>
+                  <TableHead className="text-right">
+                    {t("Fin dans", "Ends in")}
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {stats.blocked.map((b) => (
                   <TableRow key={`${b.kind}-${b.site}-${b.id}`}>
                     <TableCell>
-                      {b.kind === "device" ? "Appareil" : "Personne"}
+                      {b.kind === "device"
+                        ? t("Appareil", "Device")
+                        : t("Personne", "Person")}
                     </TableCell>
                     <TableCell>{b.site}</TableCell>
                     <TableCell className="font-mono text-xs">{b.id}</TableCell>
@@ -312,14 +365,16 @@ export function Monitoring({ active }: { active: boolean }) {
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
-            Appareils
+            {t("Appareils", "Devices")}
             <Badge variant="secondary" className="tabular-nums">
               {devices}
             </Badge>
           </CardTitle>
           <CardDescription>
-            Score passif sur les 50 dernières sessions acceptées : un appareil
-            dont le 10e centile baisse mérite un coup d'œil.
+            {t(
+              "Score passif sur les 50 dernières sessions acceptées : un appareil dont le 10e centile baisse mérite un coup d'œil.",
+              "Passive score over the last 50 accepted sessions: a device whose 10th percentile drops deserves a look."
+            )}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -327,13 +382,23 @@ export function Monitoring({ active }: { active: boolean }) {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Site</TableHead>
-                  <TableHead>Appareil</TableHead>
-                  <TableHead className="text-right">Sessions</TableHead>
-                  <TableHead className="text-right">Acceptées</TableHead>
-                  <TableHead className="text-right">Suspectes</TableHead>
-                  <TableHead className="text-right">Médiane</TableHead>
-                  <TableHead className="text-right">10e centile</TableHead>
+                  <TableHead>{t("Site", "Site")}</TableHead>
+                  <TableHead>{t("Appareil", "Device")}</TableHead>
+                  <TableHead className="text-right">
+                    {t("Sessions", "Sessions")}
+                  </TableHead>
+                  <TableHead className="text-right">
+                    {t("Acceptées", "Accepted")}
+                  </TableHead>
+                  <TableHead className="text-right">
+                    {t("Suspectes", "Suspicious")}
+                  </TableHead>
+                  <TableHead className="text-right">
+                    {t("Médiane", "Median")}
+                  </TableHead>
+                  <TableHead className="text-right">
+                    {t("10e centile", "10th percentile")}
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -363,7 +428,12 @@ export function Monitoring({ active }: { active: boolean }) {
               </TableBody>
             </Table>
           ) : (
-            <Empty text="Aucune identification pour l'instant." />
+            <Empty
+              text={t(
+                "Aucune identification pour l'instant.",
+                "No identifications yet."
+              )}
+            />
           )}
         </CardContent>
       </Card>
@@ -411,8 +481,13 @@ function Kpi({
   )
 }
 
-function Empty({ text = "Rien pour l'instant." }: { text?: string }) {
-  return <p className="text-sm text-muted-foreground">{text}</p>
+function Empty({ text }: { text?: string }) {
+  const t = useT()
+  return (
+    <p className="text-sm text-muted-foreground">
+      {text ?? t("Rien pour l'instant.", "Nothing yet.")}
+    </p>
+  )
 }
 
 /** A group of sessions: frontal (always), and during the movement (if any). */
@@ -431,13 +506,14 @@ function ScorePanel({
   turn?: HistogramData
   threshold: number
 }) {
+  const t = useT()
   return (
     <section className="rounded-xl border bg-muted/20 p-4">
       <h3 className="font-medium">{title}</h3>
       <p className="mt-1 text-sm text-muted-foreground">{description}</p>
       <div className="mt-4">
         <ScoreHistogram
-          title="De face"
+          title={t("De face", "Frontal")}
           buckets={buckets}
           h={front}
           threshold={threshold}
@@ -446,16 +522,18 @@ function ScorePanel({
       <div className="mt-4 border-t pt-4">
         {turn?.count ? (
           <ScoreHistogram
-            title="Pendant le mouvement"
+            title={t("Pendant le mouvement", "During the movement")}
             buckets={buckets}
             h={turn}
             threshold={threshold}
           />
         ) : (
           <div className="flex items-baseline justify-between text-sm">
-            <span className="font-medium">Pendant le mouvement</span>
+            <span className="font-medium">
+              {t("Pendant le mouvement", "During the movement")}
+            </span>
             <span className="text-muted-foreground">
-              Aucune session pour l'instant
+              {t("Aucune session pour l'instant", "No sessions yet")}
             </span>
           </div>
         )}
@@ -476,6 +554,8 @@ function ScoreHistogram({
   h?: HistogramData
   threshold: number
 }) {
+  const t = useT()
+  const { lang } = useLang()
   const counts = h?.counts ?? []
   const bins = buckets.map((upper, i) => ({
     lower: i === 0 ? 0 : buckets[i - 1],
@@ -492,8 +572,16 @@ function ScoreHistogram({
       <figcaption className="mb-2 flex items-baseline justify-between text-sm">
         <span className="font-medium">{title}</span>
         <span className="text-muted-foreground">
-          {total} session{total > 1 ? "s" : ""}
-          {total ? ` · moyenne ${fmt(h!.sum / total, 3)}` : ""}
+          {t(
+            `${total} session${total > 1 ? "s" : ""}`,
+            `${total} session${total === 1 ? "" : "s"}`
+          )}
+          {total
+            ? t(
+                ` · moyenne ${fmt(h!.sum / total, 3)}`,
+                ` · average ${fmt(h!.sum / total, 3)}`
+              )
+            : ""}
         </span>
       </figcaption>
       <div className="relative flex h-32 items-end gap-1 border-b border-border pt-5">
@@ -505,7 +593,7 @@ function ScoreHistogram({
         {total === 0 && (
           <span className="absolute inset-0 grid place-items-center">
             <span className="bg-card px-2 text-sm text-muted-foreground">
-              Aucune session pour l'instant
+              {t("Aucune session pour l'instant", "No sessions yet")}
             </span>
           </span>
         )}
@@ -517,7 +605,10 @@ function ScoreHistogram({
                 render={
                   <div className="group relative flex h-full flex-1 flex-col items-center justify-end" />
                 }
-                aria-label={`${fmt(b.lower)} à ${fmt(b.upper)} : ${b.n}`}
+                aria-label={t(
+                  `${fmt(b.lower)} à ${fmt(b.upper)} : ${b.n}`,
+                  `${fmt(b.lower)} to ${fmt(b.upper)}: ${b.n}`
+                )}
               >
                 {b.n > 0 && (
                   <span className="mb-1 text-xs font-medium tabular-nums">
@@ -535,8 +626,10 @@ function ScoreHistogram({
                 />
               </TooltipTrigger>
               <TooltipContent>
-                Score {fmt(b.lower)}–{fmt(b.upper)} : {b.n} session
-                {b.n > 1 ? "s" : ""}
+                {t(
+                  `Score ${fmt(b.lower)}–${fmt(b.upper)} : ${b.n} session${b.n > 1 ? "s" : ""}`,
+                  `Score ${fmt(b.lower)}–${fmt(b.upper)}: ${b.n} session${b.n === 1 ? "" : "s"}`
+                )}
               </TooltipContent>
             </Tooltip>
           )
@@ -545,7 +638,12 @@ function ScoreHistogram({
       <div className="mt-1.5 flex gap-1 font-mono text-[11px] text-muted-foreground tabular-nums">
         {bins.map((b) => (
           <span key={b.upper} className="flex-1 text-center">
-            {b.upper < 1 ? b.upper.toFixed(2).slice(1).replace(".", ",") : "1"}
+            {b.upper < 1
+              ? b.upper
+                  .toFixed(2)
+                  .slice(1)
+                  .replace(".", lang === "fr" ? "," : ".")
+              : "1"}
           </span>
         ))}
       </div>

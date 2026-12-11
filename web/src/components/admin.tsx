@@ -7,6 +7,8 @@ import {
   LockIcon,
   PlusIcon,
   RefreshCwIcon,
+  SlidersHorizontalIcon,
+  UsersIcon,
 } from "lucide-react"
 
 import {
@@ -17,9 +19,11 @@ import {
   type ModelsInfo,
   type SiteInfo,
 } from "@/lib/api"
+import { numberLocale, useLang, useT, type Lang, type T } from "@/lib/i18n"
 import { fmt } from "@/lib/labels"
 import { cn } from "@/lib/utils"
 import { AdminTokenCard } from "@/components/admin-token"
+import { SettingsCard } from "@/components/settings-card"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -46,12 +50,10 @@ import {
 /** Same rule as the service for `person_id`. */
 const VALID_ID = /^[A-Za-z0-9._-]{1,64}$/
 
-const mb = (bytes: number | null) =>
+const mb = (bytes: number | null, lang: Lang) =>
   bytes == null
     ? "—"
-    : `${(bytes / 1_000_000).toLocaleString("fr-CH", { maximumFractionDigits: bytes < 10_000_000 ? 1 : 0 })} Mo`
-
-const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? "s" : ""}`
+    : `${(bytes / 1_000_000).toLocaleString(numberLocale(), { maximumFractionDigits: bytes < 10_000_000 ? 1 : 0 })} ${lang === "fr" ? "Mo" : "MB"}`
 
 interface AdminProps {
   active: boolean
@@ -64,6 +66,8 @@ interface AdminProps {
   onEnroll: (name: string, personId: string | undefined) => void
   /** The token has just been entered: reload whatever depends on it. */
   onTokenSaved: () => void
+  /** The decision settings changed: reload the service's status. */
+  onSettingsChanged: () => void
   disabled: boolean
 }
 
@@ -75,12 +79,19 @@ export function Admin({
   peopleVersion,
   onEnroll,
   onTokenSaved,
+  onSettingsChanged,
   disabled,
 }: AdminProps) {
+  const t = useT()
   const [sites, setSites] = useState<SiteInfo[] | null>(null)
   const [models, setModels] = useState<ModelsInfo | null>(null)
   const [error, setError] = useState<"token" | "closed" | string | null>(null)
   const [token, setToken] = useState(0)
+  const [section, setSection] = useState<Section>(savedSection)
+  const show = (next: Section) => {
+    setSection(next)
+    sessionStorage.setItem(SECTION_KEY, next)
+  }
 
   const load = useCallback(
     () =>
@@ -109,7 +120,7 @@ export function Admin({
     return (
       <AdminTokenCard
         onSaved={() => {
-          setToken((t) => t + 1)
+          setToken((n) => n + 1)
           onTokenSaved()
         }}
       />
@@ -119,9 +130,14 @@ export function Admin({
     return (
       <Alert className="mx-auto max-w-lg">
         <LockIcon />
-        <AlertTitle>Administration fermée</AlertTitle>
+        <AlertTitle>
+          {t("Administration fermée", "Administration closed")}
+        </AlertTitle>
         <AlertDescription>
-          Hors démo, définissez FACE_ADMIN_TOKEN pour ouvrir /v1/admin.
+          {t(
+            "Hors démo, définissez FACE_UNLOCK_ADMIN_TOKEN pour ouvrir /v1/admin.",
+            "Outside the demo, set FACE_UNLOCK_ADMIN_TOKEN to open /v1/admin."
+          )}
         </AlertDescription>
       </Alert>
     )
@@ -131,38 +147,185 @@ export function Admin({
     <div className="space-y-4">
       {error && (
         <Alert variant="destructive">
-          <AlertTitle>Chargement impossible</AlertTitle>
+          <AlertTitle>
+            {t("Chargement impossible", "Could not load")}
+          </AlertTitle>
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <h2 className="text-2xl font-semibold tracking-tight">
-          Administration
+          {t("Administration", "Administration")}
         </h2>
         <p className="text-sm text-muted-foreground">
-          Sites, personnes enrôlées et modèles du service.
+          {t(
+            "Sites, personnes enrôlées et modèles du service.",
+            "Sites, enrolled people and the service's models."
+          )}
         </p>
         <span className="flex-1" />
         <Button variant="outline" onClick={() => load()}>
-          <RefreshCwIcon /> Actualiser
+          <RefreshCwIcon /> {t("Actualiser", "Refresh")}
         </Button>
       </div>
 
-      <div className="grid items-start gap-4 lg:grid-cols-[300px_minmax(0,1fr)]">
-        <SitesCard
+      <div className="grid items-start gap-4 md:grid-cols-[230px_minmax(0,1fr)]">
+        <AdminNav
+          section={section}
+          onSection={show}
+          site={site}
           sites={sites}
-          selected={site}
-          onSelect={onSiteChange}
-          disabled={disabled}
+          models={models}
         />
-        <div className="grid min-w-0 gap-4">
-          <EnrollCard site={site} onEnroll={onEnroll} disabled={disabled} />
-          {peopleCard}
+        <div className="min-w-0 space-y-4">
+          {section === "sites" && (
+            <SitesCard
+              sites={sites}
+              selected={site}
+              onSelect={(next) => {
+                onSiteChange(next)
+                // Choosing a site leads to its people.
+                show("people")
+              }}
+              disabled={disabled}
+            />
+          )}
+          {section === "people" && (
+            <>
+              <EnrollCard site={site} onEnroll={onEnroll} disabled={disabled} />
+              {peopleCard}
+            </>
+          )}
+          {section === "models" && (
+            <ModelsCard models={models} onChanged={load} />
+          )}
+          {section === "settings" && (
+            <SettingsCard
+              passiveAvailable={models?.passive_liveness.available ?? false}
+              onChanged={() => {
+                load()
+                onSettingsChanged()
+              }}
+            />
+          )}
         </div>
       </div>
-
-      <ModelsCard models={models} onChanged={load} />
     </div>
+  )
+}
+
+// --- Side menu ----------------------------------------------------------------
+
+type Section = "sites" | "people" | "models" | "settings"
+const SECTION_KEY = "face-unlock-admin-section"
+
+/** The section open last in this tab, people by default. */
+function savedSection(): Section {
+  const s = sessionStorage.getItem(SECTION_KEY)
+  return s === "sites" || s === "models" || s === "settings" ? s : "people"
+}
+
+/** Side menu of the admin tab: a column on wide screens, a row on phones. */
+function AdminNav({
+  section,
+  onSection,
+  site,
+  sites,
+  models,
+}: {
+  section: Section
+  onSection: (s: Section) => void
+  site: string
+  sites: SiteInfo[] | null
+  models: ModelsInfo | null
+}) {
+  const t = useT()
+  const people = sites?.find((s) => s.site === site)?.people ?? 0
+  const present = models?.catalog.filter((m) => m.present).length
+  const items: {
+    id: Section
+    icon: React.ComponentType<{ className?: string }>
+    label: string
+    hint: string
+    count?: string
+  }[] = [
+    {
+      id: "sites",
+      icon: BuildingIcon,
+      label: t("Sites", "Sites"),
+      hint: t("Choisir ou ouvrir un site", "Choose or open a site"),
+      count: sites ? String(sites.length) : undefined,
+    },
+    {
+      id: "people",
+      icon: UsersIcon,
+      label: t("Personnes", "People"),
+      hint: t(`Sur « ${site} »`, `On “${site}”`),
+      count: sites ? String(people) : undefined,
+    },
+    {
+      id: "settings",
+      icon: SlidersHorizontalIcon,
+      label: t("Réglages", "Settings"),
+      hint: t("Seuils, vivacité, défi", "Thresholds, liveness, challenge"),
+    },
+    {
+      id: "models",
+      icon: CpuIcon,
+      label: t("Modèles", "Models"),
+      hint: t("Actif, fichiers, téléchargement", "Active, files, download"),
+      count:
+        models && present != null
+          ? `${present}/${models.catalog.length}`
+          : undefined,
+    },
+  ]
+  return (
+    <nav
+      aria-label={t("Administration", "Administration")}
+      className="md:sticky md:top-20"
+    >
+      <Card size="sm" className="max-md:py-1.5">
+        <CardContent className="max-md:px-1.5">
+          <ul className="flex gap-1 max-md:overflow-x-auto md:flex-col">
+            {items.map(({ id, icon: Icon, label, hint, count }) => (
+              <li key={id} className="max-md:flex-1">
+                <button
+                  type="button"
+                  onClick={() => onSection(id)}
+                  aria-current={section === id ? "page" : undefined}
+                  className={cn(
+                    "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 max-md:justify-center",
+                    section === id && "bg-muted font-medium"
+                  )}
+                >
+                  <Icon
+                    className={cn(
+                      "size-4 shrink-0 text-muted-foreground",
+                      section === id && "text-foreground"
+                    )}
+                  />
+                  <span className="min-w-0 md:flex-1">
+                    <span className="block truncate">{label}</span>
+                    <span className="block truncate text-xs font-normal text-muted-foreground max-md:hidden">
+                      {hint}
+                    </span>
+                  </span>
+                  {count != null && (
+                    <Badge
+                      variant="secondary"
+                      className="tabular-nums max-sm:hidden"
+                    >
+                      {count}
+                    </Badge>
+                  )}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </CardContent>
+      </Card>
+    </nav>
   )
 }
 
@@ -179,6 +342,7 @@ function SitesCard({
   onSelect: (site: string) => void
   disabled: boolean
 }) {
+  const t = useT()
   const [draft, setDraft] = useState("")
   // The selected site, even if still empty (it will exist at its first enrolment).
   const rows: SiteInfo[] =
@@ -209,7 +373,10 @@ function SitesCard({
           )}
         </CardTitle>
         <CardDescription>
-          Chaque site a sa galerie : on n'est reconnu que sur son site.
+          {t(
+            "Chaque site a sa galerie : on n'est reconnu que sur son site.",
+            "Each site has its own gallery: people are only recognised on their own site."
+          )}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -219,7 +386,7 @@ function SitesCard({
             <Skeleton className="h-14" />
           </div>
         ) : (
-          <ul className="space-y-1.5">
+          <ul className="grid gap-2 sm:grid-cols-2">
             {rows.map((s) => (
               <li key={s.site}>
                 <button
@@ -240,17 +407,26 @@ function SitesCard({
                     <span className="block truncate font-medium">{s.site}</span>
                     <span className="block text-xs text-muted-foreground">
                       {s.people
-                        ? `${plural(s.people, "personne")} · ${plural(s.devices, "appareil")}`
-                        : "vide : enrôlez une première personne"}
+                        ? t(
+                            `${s.people} personne${s.people > 1 ? "s" : ""} · ${s.devices} appareil${s.devices > 1 ? "s" : ""}`,
+                            `${s.people} ${s.people === 1 ? "person" : "people"} · ${s.devices} device${s.devices === 1 ? "" : "s"}`
+                          )
+                        : t(
+                            "vide : enrôlez une première personne",
+                            "empty: enrol a first person"
+                          )}
                     </span>
                   </span>
                   {s.trusted_devices > 0 && (
                     <Badge
                       variant="outline"
                       className="text-emerald-600 dark:text-emerald-400"
-                      title="Appareils de confiance"
+                      title={t("Appareils de confiance", "Trusted devices")}
                     >
-                      {s.trusted_devices} de confiance
+                      {t(
+                        `${s.trusted_devices} de confiance`,
+                        `${s.trusted_devices} trusted`
+                      )}
                     </Badge>
                   )}
                 </button>
@@ -271,8 +447,8 @@ function SitesCard({
           <Input
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="Nouveau site"
-            aria-label="Nouveau site"
+            placeholder={t("Nouveau site", "New site")}
+            aria-label={t("Nouveau site", "New site")}
             autoComplete="off"
             disabled={disabled}
           />
@@ -281,7 +457,7 @@ function SitesCard({
             variant="outline"
             disabled={disabled || !draft.trim()}
           >
-            <PlusIcon /> Ouvrir
+            <PlusIcon /> {t("Ouvrir", "Open")}
           </Button>
         </form>
       </CardContent>
@@ -300,16 +476,24 @@ function EnrollCard({
   onEnroll: (name: string, personId: string | undefined) => void
   disabled: boolean
 }) {
+  const t = useT()
   const [name, setName] = useState("")
   const [personId, setPersonId] = useState("")
   const idOk = !personId || VALID_ID.test(personId)
   return (
     <Card size="sm">
       <CardHeader>
-        <CardTitle>Enrôler une personne sur « {site} »</CardTitle>
+        <CardTitle>
+          {t(
+            `Enrôler une personne sur « ${site} »`,
+            `Enrol a person on “${site}”`
+          )}
+        </CardTitle>
         <CardDescription>
-          À la caméra : la personne regarde l'écran, puis tourne lentement la
-          tête dans toutes les directions jusqu'à remplir le cercle.
+          {t(
+            "À la caméra : la personne regarde l'écran, puis tourne lentement la tête dans toutes les directions jusqu'à remplir le cercle.",
+            "At the camera: the person looks at the screen, then slowly turns their head in every direction until the circle is filled."
+          )}
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -323,31 +507,37 @@ function EnrollCard({
         >
           <label className="grid min-w-40 flex-1 gap-1.5 text-sm">
             <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-              Prénom
+              {t("Prénom", "First name")}
             </span>
             <Input
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Prénom"
+              placeholder={t("Prénom", "First name")}
               autoComplete="off"
               disabled={disabled}
             />
           </label>
           <label className="grid min-w-40 flex-1 gap-1.5 text-sm">
             <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-              Identifiant <span className="normal-case">(facultatif)</span>
+              {t("Identifiant", "Identifier")}{" "}
+              <span className="normal-case">
+                {t("(facultatif)", "(optional)")}
+              </span>
             </span>
             <Input
               value={personId}
               onChange={(e) => setPersonId(e.target.value)}
-              placeholder="matricule, ex. E-1042"
+              placeholder={t(
+                "matricule, ex. E-1042",
+                "staff number, e.g. E-1042"
+              )}
               autoComplete="off"
               aria-invalid={!idOk}
               disabled={disabled}
             />
           </label>
           <Button type="submit" disabled={disabled || !name.trim() || !idOk}>
-            <CameraIcon /> Enrôler à la caméra
+            <CameraIcon /> {t("Enrôler à la caméra", "Enrol with the camera")}
           </Button>
         </form>
         <p
@@ -357,8 +547,14 @@ function EnrollCard({
           )}
         >
           {idOk
-            ? "L'identifiant est celui de la personne dans votre application : l'assertion le porte dans sub. Sans lui, le service attribue p001, p002…"
-            : "1 à 64 caractères parmi A-Z a-z 0-9 . _ -"}
+            ? t(
+                "L'identifiant est celui de la personne dans votre application : l'assertion le porte dans sub. Sans lui, le service attribue p001, p002…",
+                "The identifier is the person's ID in your application: the assertion carries it in sub. Without it, the service assigns p001, p002…"
+              )
+            : t(
+                "1 à 64 caractères parmi A-Z a-z 0-9 . _ -",
+                "1 to 64 characters from A-Z a-z 0-9 . _ -"
+              )}
         </p>
       </CardContent>
     </Card>
@@ -367,10 +563,10 @@ function EnrollCard({
 
 // --- Models -------------------------------------------------------------------
 
-const ROLES: Record<CatalogModel["role"], string> = {
-  detector: "Détection",
-  recognizer: "Reconnaissance",
-  liveness: "Vivacité passive",
+const ROLES: Record<CatalogModel["role"], T> = {
+  detector: { fr: "Détection", en: "Detection" },
+  recognizer: { fr: "Reconnaissance", en: "Recognition" },
+  liveness: { fr: "Vivacité passive", en: "Passive liveness" },
 }
 
 /** The catalogue files: present, to download, in progress. */
@@ -381,14 +577,16 @@ function ModelFiles({
   models: ModelsInfo
   onChanged: () => void
 }) {
+  const t = useT()
+  const { lang } = useLang()
   const [failed, setFailed] = useState<Record<string, string>>({})
   const running = models.catalog.some((m) => m.download?.state === "running")
 
   // During a download, the status is re-read twice per second.
   useEffect(() => {
     if (!running) return
-    const t = setInterval(onChanged, 500)
-    return () => clearInterval(t)
+    const timer = setInterval(onChanged, 500)
+    return () => clearInterval(timer)
   }, [running, onChanged])
 
   const download = (file: string) => {
@@ -404,7 +602,7 @@ function ModelFiles({
           ...f,
           [file]:
             e instanceof HttpError && e.status === 409
-              ? "déjà présent ou en cours"
+              ? t("déjà présent ou en cours", "already present or in progress")
               : e instanceof Error
                 ? e.message
                 : String(e),
@@ -428,18 +626,18 @@ function ModelFiles({
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead>Fichier</TableHead>
-            <TableHead>Rôle</TableHead>
-            <TableHead>Licence</TableHead>
-            <TableHead>Version</TableHead>
-            <TableHead className="text-right">Taille</TableHead>
-            <TableHead className="text-right">État</TableHead>
+            <TableHead>{t("Fichier", "File")}</TableHead>
+            <TableHead>{t("Rôle", "Role")}</TableHead>
+            <TableHead>{t("Licence", "Licence")}</TableHead>
+            <TableHead>{t("Version", "Version")}</TableHead>
+            <TableHead className="text-right">{t("Taille", "Size")}</TableHead>
+            <TableHead className="text-right">{t("État", "Status")}</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {models.catalog.map((m) => {
             const d = m.download
-            const t = threshold(m)
+            const th = threshold(m)
             return (
               <TableRow key={m.file}>
                 <TableCell className="max-w-72 whitespace-normal">
@@ -449,8 +647,12 @@ function ModelFiles({
                   </div>
                 </TableCell>
                 <TableCell className="text-muted-foreground">
-                  {ROLES[m.role]}
-                  {t != null && <div className="text-xs">seuil {fmt(t)}</div>}
+                  {ROLES[m.role][lang]}
+                  {th != null && (
+                    <div className="text-xs">
+                      {t("seuil", "threshold")} {fmt(th)}
+                    </div>
+                  )}
                 </TableCell>
                 <TableCell className="font-mono text-xs text-muted-foreground">
                   {m.license}
@@ -460,15 +662,15 @@ function ModelFiles({
                     <span className="font-mono text-xs">{m.version}</span>
                   ) : (
                     <span className="text-xs text-muted-foreground">
-                      non publiée
+                      {t("non publiée", "not published")}
                     </span>
                   )}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
                   {m.present
-                    ? mb(m.size_bytes)
+                    ? mb(m.size_bytes, lang)
                     : d?.total_bytes
-                      ? mb(d.total_bytes)
+                      ? mb(d.total_bytes, lang)
                       : "—"}
                 </TableCell>
                 <TableCell className="text-right">
@@ -476,8 +678,11 @@ function ModelFiles({
                     <div className="ml-auto w-28 space-y-1 text-left">
                       <div className="text-xs text-muted-foreground tabular-nums">
                         {d.total_bytes
-                          ? `${Math.floor((100 * d.received_bytes) / d.total_bytes)} %`
-                          : "connexion…"}
+                          ? t(
+                              `${Math.floor((100 * d.received_bytes) / d.total_bytes)} %`,
+                              `${Math.floor((100 * d.received_bytes) / d.total_bytes)}%`
+                            )
+                          : t("connexion…", "connecting…")}
                       </div>
                       <Progress
                         value={
@@ -489,18 +694,25 @@ function ModelFiles({
                     </div>
                   ) : loaded(m) ? (
                     <Badge>
-                      {m.role === "recognizer" ? "actif" : "chargé"}
+                      {m.role === "recognizer"
+                        ? t("actif", "active")
+                        : t("chargé", "loaded")}
                     </Badge>
                   ) : m.present ? (
                     <Badge
                       variant="outline"
                       title={
                         d?.state === "done"
-                          ? "Téléchargé : sert au prochain démarrage"
+                          ? t(
+                              "Téléchargé : sert au prochain démarrage",
+                              "Downloaded: used from the next start"
+                            )
                           : undefined
                       }
                     >
-                      {d?.state === "done" ? "téléchargé" : "présent"}
+                      {d?.state === "done"
+                        ? t("téléchargé", "downloaded")
+                        : t("présent", "present")}
                     </Badge>
                   ) : m.version ? (
                     <div className="flex flex-col items-end gap-1">
@@ -511,20 +723,22 @@ function ModelFiles({
                         onClick={() => download(m.file)}
                       >
                         <DownloadIcon />
-                        {d?.state === "failed" ? "Réessayer" : "Télécharger"}
+                        {d?.state === "failed"
+                          ? t("Réessayer", "Retry")
+                          : t("Télécharger", "Download")}
                       </Button>
                       {(d?.state === "failed" || failed[m.file]) && (
                         <span
                           className="max-w-48 text-xs text-destructive"
                           title={d?.error ?? failed[m.file]}
                         >
-                          Échec : {failed[m.file] ?? d?.error}
+                          {t("Échec :", "Failed:")} {failed[m.file] ?? d?.error}
                         </span>
                       )}
                     </div>
                   ) : (
                     <Badge variant="outline" className="text-muted-foreground">
-                      absent
+                      {t("absent", "missing")}
                     </Badge>
                   )}
                 </TableCell>
@@ -534,21 +748,29 @@ function ModelFiles({
         </TableBody>
       </Table>
       <p className="text-xs text-muted-foreground">
-        Publiés en paquets OCI sur <code className="font-mono">{pkg}</code>,
-        chaque version épinglée par son empreinte dans{" "}
-        <code className="font-mono">models/catalog.json</code>. Le service
-        vérifie le fichier avant de l'écrire ; un modèle téléchargé sert au
-        prochain démarrage.
+        {t("Publiés en paquets OCI sur", "Published as OCI packages on")}{" "}
+        <code className="font-mono">{pkg}</code>
+        {t(
+          ", chaque version épinglée par son empreinte dans",
+          ", each version pinned by its digest in"
+        )}{" "}
+        <code className="font-mono">models/catalog.json</code>
+        {t(
+          ". Le service vérifie le fichier avant de l'écrire ; un modèle téléchargé sert au prochain démarrage.",
+          ". The service checks the file before writing it; a downloaded model is used from the next start."
+        )}
       </p>
     </div>
   )
 }
 
 function FileState({ f }: { f: ModelFile }) {
+  const t = useT()
+  const { lang } = useLang()
   return f.present ? (
-    <span className="text-muted-foreground">{mb(f.size_bytes)}</span>
+    <span className="text-muted-foreground">{mb(f.size_bytes, lang)}</span>
   ) : (
-    <span className="text-destructive">absent</span>
+    <span className="text-destructive">{t("absent", "missing")}</span>
   )
 }
 
@@ -587,6 +809,7 @@ function ModelsCard({
   models: ModelsInfo | null
   onChanged: () => void
 }) {
+  const t = useT()
   if (!models) return <Skeleton className="h-64 rounded-xl" />
   const a = models.active
   const pl = models.passive_liveness
@@ -594,12 +817,13 @@ function ModelsCard({
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <CpuIcon className="size-4" /> Modèles
+          <CpuIcon className="size-4" /> {t("Modèles", "Models")}
         </CardTitle>
         <CardDescription>
-          Le modèle de reconnaissance se choisit au démarrage (FACE_RECOGNIZER).
-          En changer demande de réenrôler tout le monde : les empreintes d'un
-          modèle ne se comparent pas à celles d'un autre.
+          {t(
+            "Le modèle de reconnaissance se choisit au démarrage (FACE_UNLOCK_RECOGNIZER). En changer demande de réenrôler tout le monde : les empreintes d'un modèle ne se comparent pas à celles d'un autre.",
+            "The recognition model is chosen at startup (FACE_UNLOCK_RECOGNIZER). Changing it means re-enrolling everyone: one model's templates cannot be compared with another's."
+          )}
         </CardDescription>
         <CardAction className="flex flex-wrap gap-1.5">
           <Badge variant="outline" className="font-mono">
@@ -608,54 +832,65 @@ function ModelsCard({
           <Badge variant="outline" className="font-mono">
             {models.engine === "onnxruntime"
               ? `${models.workers} × ${models.threads_per_worker} threads`
-              : `${models.workers} travailleurs`}
+              : t(
+                  `${models.workers} travailleurs`,
+                  `${models.workers} worker${models.workers === 1 ? "" : "s"}`
+                )}
           </Badge>
         </CardAction>
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="grid gap-3 md:grid-cols-3">
-          <Tile title="Reconnaissance">
-            <Row k="Modèle">{a.name}</Row>
-            <Row k="Seuil">
+          <Tile title={t("Reconnaissance", "Recognition")}>
+            <Row k={t("Modèle", "Model")}>{a.name}</Row>
+            <Row k={t("Seuil", "Threshold")}>
               {fmt(a.threshold)}
               {a.threshold !== a.default_threshold && (
                 <span className="font-normal text-muted-foreground">
                   {" "}
-                  (défaut {fmt(a.default_threshold)})
+                  ({t("défaut", "default")} {fmt(a.default_threshold)})
                 </span>
               )}
             </Row>
-            <Row k="Marge sur le 2e">{fmt(a.margin)}</Row>
-            <Row k="Licence">
+            <Row k={t("Marge sur le 2e", "Margin over 2nd")}>
+              {fmt(a.margin)}
+            </Row>
+            <Row k={t("Licence", "Licence")}>
               <span className="font-normal">{a.license}</span>
             </Row>
-            <Row k="Empreinte">
+            <Row k={t("Empreinte", "Fingerprint")}>
               <code className="font-mono text-xs break-all">{a.model_id}</code>
             </Row>
           </Tile>
-          <Tile title="Détection">
-            <Row k="Modèle">YuNet</Row>
-            <Row k="Fichier">
+          <Tile title={t("Détection", "Detection")}>
+            <Row k={t("Modèle", "Model")}>YuNet</Row>
+            <Row k={t("Fichier", "File")}>
               <code className="font-mono text-xs break-all">
                 {models.detector.file}
               </code>
             </Row>
-            <Row k="Taille">
+            <Row k={t("Taille", "Size")}>
               <FileState f={models.detector} />
             </Row>
           </Tile>
-          <Tile title="Vivacité passive">
-            <Row k="État">
+          <Tile title={t("Vivacité passive", "Passive liveness")}>
+            <Row k={t("État", "Status")}>
               {pl.available ? (
                 <span className="text-emerald-600 dark:text-emerald-400">
-                  chargée
+                  {t("chargée", "loaded")}
                 </span>
               ) : (
-                <span className="text-destructive">absente</span>
+                <span className="text-destructive">
+                  {t("absente", "missing")}
+                </span>
               )}
             </Row>
-            <Row k="Seuil">
-              {fmt(pl.threshold)} · médiane de {pl.frames} images
+            <Row k={t("Seuil", "Threshold")}>
+              {fmt(pl.threshold)} ·{" "}
+              {t(
+                `médiane de ${pl.frames} images`,
+                `median of ${pl.frames} frames`
+              )}
             </Row>
             {pl.models.map((m) => (
               <Row key={m.file} k={`MiniFASNet ×${fmt(m.crop_scale, 1)}`}>

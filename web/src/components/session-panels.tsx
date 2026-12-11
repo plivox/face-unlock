@@ -34,6 +34,7 @@ import {
   TRUST_LEVELS,
   UPDATE_SKIPS,
 } from "@/lib/labels"
+import { useLang, useT, type T } from "@/lib/i18n"
 import type { LiveView } from "@/hooks/use-live-session"
 import {
   AlertDialog,
@@ -75,6 +76,8 @@ export function StepBar({
   liveness: LivenessMode
   view: LiveView
 }) {
+  const t = useT()
+  const { lang } = useLang()
   const steps = stepsFor(mode, liveness)
   const finished = view.status === "done" && view.outcome?.type === "result"
   const failIdx = view.failedAt
@@ -95,7 +98,7 @@ export function StepBar({
   const current = failIdx >= 0 ? failIdx : finished ? steps.length - 1 : idx
   return (
     <div className="space-y-2">
-      <ol className="flex items-center" aria-label="Étapes">
+      <ol className="flex items-center" aria-label={t("Étapes", "Steps")}>
         {steps.map(([key, label], i) => {
           const s = state(i)
           const last = i === steps.length - 1
@@ -139,8 +142,12 @@ export function StepBar({
                   s === "skipped" && "text-muted-foreground"
                 )}
               >
-                <span className="truncate">{label}</span>
-                {s === "skipped" && <span className="text-xs">non requis</span>}
+                <span className="truncate">{label[lang]}</span>
+                {s === "skipped" && (
+                  <span className="text-xs">
+                    {t("non requis", "not required")}
+                  </span>
+                )}
               </span>
               {!last &&
                 (s === "skipped" || state(i + 1) === "skipped" ? (
@@ -164,19 +171,23 @@ export function StepBar({
         {current >= 0 ? (
           <>
             <span className="text-muted-foreground">
-              Étape {current + 1} sur {steps.length} ·{" "}
+              {t(
+                `Étape ${current + 1} sur ${steps.length}`,
+                `Step ${current + 1} of ${steps.length}`
+              )}{" "}
+              ·{" "}
             </span>
             <span
               className={cn("font-medium", failIdx >= 0 && "text-destructive")}
             >
-              {steps[current][1]}
+              {steps[current][1][lang]}
             </span>
           </>
         ) : (
           <span className="text-muted-foreground">
-            {steps.length} étapes :{" "}
+            {t(`${steps.length} étapes :`, `${steps.length} steps:`)}{" "}
             {steps
-              .map(([, l]) => l)
+              .map(([, l]) => l[lang])
               .join(", ")
               .toLowerCase()}
           </span>
@@ -196,10 +207,12 @@ const POSE_ICONS: Record<Pose, typeof ChevronLeftIcon> = {
 }
 
 export function PoseChips({ poses }: { poses: PoseState[] }) {
+  const t = useT()
+  const { lang } = useLang()
   return (
     <ul
       className="flex flex-wrap justify-center gap-2"
-      aria-label="Positions de l'enrôlement"
+      aria-label={t("Positions de l'enrôlement", "Enrolment positions")}
     >
       {poses.map(({ pose, status }) => {
         const Icon =
@@ -229,7 +242,7 @@ export function PoseChips({ poses }: { poses: PoseState[] }) {
             >
               <Icon className="size-3.5" strokeWidth={2.4} />
             </span>
-            {POSES[pose].label}
+            {POSES[pose].label[lang]}
           </li>
         )
       })}
@@ -241,6 +254,7 @@ export function PoseChips({ poses }: { poses: PoseState[] }) {
 
 /** Bar for a score from 0 to 1, with the threshold marked and named below. */
 function ScoreBar({ value, threshold }: { value: number; threshold?: number }) {
+  const t = useT()
   const pct = Math.max(0, Math.min(1, value)) * 100
   const ok = threshold == null || value >= threshold
   return (
@@ -267,7 +281,7 @@ function ScoreBar({ value, threshold }: { value: number; threshold?: number }) {
             className="absolute -translate-x-1/2 whitespace-nowrap"
             style={{ left: `${threshold * 100}%` }}
           >
-            seuil {fmt(threshold)}
+            {t("seuil", "threshold")} {fmt(threshold)}
           </span>
         )}
         <span className="absolute right-0">1</span>
@@ -294,43 +308,58 @@ export function ResultCard({
   threshold?: number
   className?: string
 }) {
+  const t = useT()
+  const { lang } = useLang()
   const o = view.outcome
   const running = view.status === "connecting" || view.status === "running"
   const meta = view.frames
-    ? `${view.frames} images · ${Math.round(view.ms / view.frames)} ms par image`
+    ? t(
+        `${view.frames} images · ${Math.round(view.ms / view.frames)} ms par image`,
+        `${view.frames} ${view.frames === 1 ? "frame" : "frames"} · ${Math.round(view.ms / view.frames)} ms per frame`
+      )
     : null
   let tone: "ok" | "bad" | null = null
-  let title = "Aucune session"
-  let status = "Le résultat s'affichera ici."
+  let title = t("Aucune session", "No session")
+  let status = t("Le résultat s'affichera ici.", "The result will appear here.")
   let detail: string | null = null
   if (running) {
     title =
-      view.mode === "enroll" ? "Enrôlement en cours" : "Identification en cours"
+      view.mode === "enroll"
+        ? t("Enrôlement en cours", "Enrolment in progress")
+        : t("Identification en cours", "Identification in progress")
     status = view.ready
       ? view.ready.device?.passive_first
-        ? "Appareil de confiance : score passif d'abord"
+        ? t(
+            "Appareil de confiance : score passif d'abord",
+            "Trusted device: passive score first"
+          )
         : view.ready.device?.spot_check
-          ? "Contrôle surprise : mouvement de tête"
+          ? t("Contrôle surprise : mouvement de tête", "Spot check: head turn")
           : `Site ${view.ready.site}`
-      : "Connexion…"
+      : t("Connexion…", "Connecting…")
   } else if (o?.type === "error") {
     tone = "bad"
-    title = "Session refusée"
+    title = t("Session refusée", "Session refused")
     status = o.detail
   } else if (o?.status === "accepted") {
     tone = "ok"
     title = o.person.name
-    status = "Reconnu·e"
+    status = t("Reconnu·e", "Recognised")
   } else if (o?.status === "enrolled") {
     tone = "ok"
     title = o.person.name
-    status = "Enrôlé·e"
-    const poses = o.poses.map((p) => POSES[p].label.toLowerCase()).join(", ")
-    detail = `${o.templates} empreintes : de face${poses ? `, ${poses}` : ""}.`
+    status = t("Enrôlé·e", "Enrolled")
+    const poses = o.poses
+      .map((p) => POSES[p].label[lang].toLowerCase())
+      .join(", ")
+    detail = t(
+      `${o.templates} empreintes : de face${poses ? `, ${poses}` : ""}.`,
+      `${o.templates} ${o.templates === 1 ? "template" : "templates"}: frontal${poses ? `, ${poses}` : ""}.`
+    )
   } else if (o?.status === "rejected") {
     tone = "bad"
-    title = REASONS[o.reason] ?? "Refusé"
-    status = "Refusé"
+    title = REASONS[o.reason]?.[lang] ?? t("Refusé", "Refused")
+    status = t("Refusé", "Refused")
     detail = o.text
   }
   const Icon =
@@ -341,7 +370,7 @@ export function ResultCard({
   return (
     <Card size="sm" className={className}>
       <CardHeader>
-        <CardTitle>Résultat</CardTitle>
+        <CardTitle>{t("Résultat", "Result")}</CardTitle>
         {meta && !running && (
           <CardAction className="text-xs text-muted-foreground tabular-nums">
             {meta}
@@ -392,7 +421,7 @@ export function ResultCard({
             <div>
               <div className="flex items-baseline justify-between gap-2">
                 <span className="text-sm text-muted-foreground">
-                  Score de correspondance
+                  {t("Score de correspondance", "Match score")}
                 </span>
                 <span className="text-3xl font-semibold tracking-tight tabular-nums">
                   {fmt(o.score)}
@@ -401,12 +430,18 @@ export function ResultCard({
               <ScoreBar value={o.score} threshold={threshold} />
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <ScoreTile label="Avant le défi" value={o.before_score} />
-              <ScoreTile label="Après le défi" value={o.after_score} />
+              <ScoreTile
+                label={t("Avant le défi", "Before the challenge")}
+                value={o.before_score}
+              />
+              <ScoreTile
+                label={t("Après le défi", "After the challenge")}
+                value={o.after_score}
+              />
             </div>
             {o.second_score != null && (
               <p className="text-xs text-muted-foreground">
-                Deuxième candidat : {fmt(o.second_score)}
+                {t("Deuxième candidat :", "Runner-up:")} {fmt(o.second_score)}
               </p>
             )}
             <div className="space-y-2.5 border-t pt-3">
@@ -459,20 +494,37 @@ function TrustNote({
   passiveFirst: boolean
   spotCheck: boolean
 }) {
+  const t = useT()
   let text: string
   if (!report) {
-    text = "Appareil non prouvé (pas de clé) : il ne gagne pas de confiance."
+    text = t(
+      "Appareil non prouvé (pas de clé) : il ne gagne pas de confiance.",
+      "Unproven device (no key): it does not gain trust."
+    )
   } else if (passiveFirst) {
-    text = "Appareil de confiance : vérifié par le score passif d'abord."
+    text = t(
+      "Appareil de confiance : vérifié par le score passif d'abord.",
+      "Trusted device: checked by the passive score first."
+    )
   } else if (report.level === "trusted") {
     text =
       report.before === "trusted"
         ? spotCheck
-          ? "Appareil de confiance : contrôle surprise avec mouvement de tête."
-          : "Appareil de confiance."
-        : "Cet appareil devient de confiance : la prochaine fois, score passif d'abord."
+          ? t(
+              "Appareil de confiance : contrôle surprise avec mouvement de tête.",
+              "Trusted device: spot check with a head turn."
+            )
+          : t("Appareil de confiance.", "Trusted device.")
+        : t(
+            "Cet appareil devient de confiance : la prochaine fois, score passif d'abord.",
+            "This device is now trusted: next time, passive score first."
+          )
   } else {
-    text = `Appareil ${TRUST_LEVELS[report.level].label.toLowerCase()} : ${report.successes}/${report.needed_successes} réussites, ${report.days}/${report.needed_days} jour${report.needed_days > 1 ? "s" : ""} avant la confiance.`
+    const level = TRUST_LEVELS[report.level].label
+    text = t(
+      `Appareil ${level.fr.toLowerCase()} : ${report.successes}/${report.needed_successes} réussites, ${report.days}/${report.needed_days} jour${report.needed_days > 1 ? "s" : ""} avant la confiance.`,
+      `${level.en} device: ${report.successes}/${report.needed_successes} successes, ${report.days}/${report.needed_days} ${report.needed_days === 1 ? "day" : "days"} before trust.`
+    )
   }
   return (
     <Note
@@ -491,16 +543,19 @@ function TemplateUpdateNote({
     Extract<LiveView["outcome"], { status: "accepted" }>["template_update"]
   >
 }) {
+  const t = useT()
+  const { lang } = useLang()
   return update.status === "added" ? (
     <Note icon={SparklesIcon} tone="green">
-      Profil mis à jour : empreinte ajoutée ({update.recent} récente
-      {update.recent > 1 ? "s" : ""}
-      {update.replaced ? ", la plus ancienne remplacée" : ""}), ressemblance{" "}
-      {fmt(update.anchor)} avec l'enrôlement.
+      {t(
+        `Profil mis à jour : empreinte ajoutée (${update.recent} récente${update.recent > 1 ? "s" : ""}${update.replaced ? ", la plus ancienne remplacée" : ""}), ressemblance ${fmt(update.anchor)} avec l'enrôlement.`,
+        `Profile updated: template added (${update.recent} recent${update.replaced ? ", oldest replaced" : ""}), similarity ${fmt(update.anchor)} to the enrolment.`
+      )}
     </Note>
   ) : (
     <Note icon={InfoIcon}>
-      Profil inchangé : {UPDATE_SKIPS[update.reason] ?? update.reason}.
+      {t("Profil inchangé :", "Profile unchanged:")}{" "}
+      {UPDATE_SKIPS[update.reason]?.[lang] ?? update.reason}.
     </Note>
   )
 }
@@ -542,6 +597,7 @@ function Confirm({
   action: string
   onConfirm: () => void
 }) {
+  const t = useT()
   return (
     <AlertDialog>
       <AlertDialogTrigger render={trigger} />
@@ -551,7 +607,7 @@ function Confirm({
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>Annuler</AlertDialogCancel>
+          <AlertDialogCancel>{t("Annuler", "Cancel")}</AlertDialogCancel>
           <AlertDialogAction variant="destructive" onClick={onConfirm}>
             {action}
           </AlertDialogAction>
@@ -572,11 +628,13 @@ export function PeopleCard({
   persistent,
   error,
 }: PeopleCardProps) {
+  const t = useT()
+  const { lang } = useLang()
   return (
     <Card size="sm">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          Enrôlés sur ce site
+          {t("Enrôlés sur ce site", "Enrolled on this site")}
           {people && (
             <Badge variant="secondary" className="tabular-nums">
               {people.length}
@@ -585,8 +643,14 @@ export function PeopleCard({
         </CardTitle>
         <CardDescription>
           {persistent
-            ? "Enregistrés par le service, même après un redémarrage."
-            : "En mémoire jusqu'au redémarrage du service."}
+            ? t(
+                "Enregistrés par le service, même après un redémarrage.",
+                "Stored by the service, even after a restart."
+              )
+            : t(
+                "En mémoire jusqu'au redémarrage du service.",
+                "In memory until the service restarts."
+              )}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -599,7 +663,10 @@ export function PeopleCard({
           <p className="text-sm text-muted-foreground">{error}</p>
         ) : people.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            Personne pour l'instant. Commencez par « S'enrôler ».
+            {t(
+              "Personne pour l'instant. Commencez par « S'enrôler ».",
+              'Nobody yet. Start with "Enrol".'
+            )}
           </p>
         ) : (
           <ul className="space-y-2">
@@ -612,9 +679,15 @@ export function PeopleCard({
                   <div className="min-w-0 flex-1">
                     <div className="truncate font-medium">{p.name}</div>
                     <div className="text-sm text-muted-foreground">
-                      {p.templates} empreinte{p.templates > 1 ? "s" : ""}
+                      {t(
+                        `${p.templates} empreinte${p.templates > 1 ? "s" : ""}`,
+                        `${p.templates} ${p.templates === 1 ? "template" : "templates"}`
+                      )}
                       {p.recent > 0 &&
-                        ` + ${p.recent} récente${p.recent > 1 ? "s" : ""}`}{" "}
+                        t(
+                          ` + ${p.recent} récente${p.recent > 1 ? "s" : ""}`,
+                          ` + ${p.recent} recent`
+                        )}{" "}
                       · <code className="font-mono text-xs">{p.person_id}</code>
                     </div>
                   </div>
@@ -622,11 +695,14 @@ export function PeopleCard({
                     <Button
                       variant="outline"
                       size="sm"
-                      title="Effacer les empreintes récentes (l'enrôlement reste)"
+                      title={t(
+                        "Effacer les empreintes récentes (l'enrôlement reste)",
+                        "Clear the recent templates (the enrolment stays)"
+                      )}
                       disabled={disabled}
                       onClick={() => onForgetRecent(p)}
                     >
-                      Réinitialiser
+                      {t("Réinitialiser", "Reset")}
                     </Button>
                   )}
                   <Confirm
@@ -634,23 +710,35 @@ export function PeopleCard({
                       <Button
                         variant="ghost"
                         size="icon-sm"
-                        aria-label={`Supprimer ${p.name}`}
-                        title="Supprimer cette personne"
+                        aria-label={t(
+                          `Supprimer ${p.name}`,
+                          `Delete ${p.name}`
+                        )}
+                        title={t(
+                          "Supprimer cette personne",
+                          "Delete this person"
+                        )}
                         disabled={disabled}
                       >
                         <Trash2Icon />
                       </Button>
                     }
-                    title={`Supprimer ${p.name} ?`}
-                    description={`Ses empreintes (${p.templates + p.recent}) et ses appareils (${p.devices?.length ?? 0}) seront effacés. Il faudra l'enrôler à nouveau.`}
-                    action="Supprimer"
+                    title={t(`Supprimer ${p.name} ?`, `Delete ${p.name}?`)}
+                    description={t(
+                      `Ses empreintes (${p.templates + p.recent}) et ses appareils (${p.devices?.length ?? 0}) seront effacés. Il faudra l'enrôler à nouveau.`,
+                      `Their templates (${p.templates + p.recent}) and devices (${p.devices?.length ?? 0}) will be erased. They will have to enrol again.`
+                    )}
+                    action={t("Supprimer", "Delete")}
                     onConfirm={() => onDelete(p)}
                   />
                 </div>
                 {!!p.devices?.length && (
                   <ul
                     className="divide-y border-t"
-                    aria-label={`Appareils de ${p.name}`}
+                    aria-label={t(
+                      `Appareils de ${p.name}`,
+                      `Devices of ${p.name}`
+                    )}
                   >
                     {p.devices.map((d) => (
                       <li
@@ -666,21 +754,33 @@ export function PeopleCard({
                             "text-xs font-medium whitespace-nowrap",
                             LEVEL_TONE[d.level]
                           )}
-                          title={TRUST_LEVELS[d.level].description}
+                          title={TRUST_LEVELS[d.level].description[lang]}
                         >
-                          {TRUST_LEVELS[d.level].label}
+                          {TRUST_LEVELS[d.level].label[lang]}
                         </span>
                         <span className="truncate text-xs text-muted-foreground">
-                          {d.successes} réussite{d.successes > 1 ? "s" : ""}
+                          {t(
+                            `${d.successes} réussite${d.successes > 1 ? "s" : ""}`,
+                            `${d.successes} ${d.successes === 1 ? "success" : "successes"}`
+                          )}
                           {d.passive_successes > 0 &&
-                            ` · ${d.passive_successes} sans geste`}
+                            t(
+                              ` · ${d.passive_successes} sans geste`,
+                              ` · ${d.passive_successes} without gesture`
+                            )}
                         </span>
                         <span className="flex-1" />
                         <Button
                           variant="ghost"
                           size="icon-xs"
-                          aria-label={`Retirer la confiance de ${d.key_id}`}
-                          title="Retirer la confiance (retour au niveau Nouveau)"
+                          aria-label={t(
+                            `Retirer la confiance de ${d.key_id}`,
+                            `Withdraw trust from ${d.key_id}`
+                          )}
+                          title={t(
+                            "Retirer la confiance (retour au niveau Nouveau)",
+                            "Withdraw trust (back to the New level)"
+                          )}
                           disabled={disabled}
                           onClick={() => onRevokeTrust(p, d.key_id)}
                         >
@@ -703,12 +803,18 @@ export function PeopleCard({
                 className="text-destructive hover:text-destructive"
                 disabled={disabled}
               >
-                <Trash2Icon /> Tout supprimer
+                <Trash2Icon /> {t("Tout supprimer", "Delete all")}
               </Button>
             }
-            title={`Vider le site « ${site} » ?`}
-            description={`Les ${people.length} personnes enrôlées, leurs empreintes et leurs appareils seront effacés. Il faudra les enrôler à nouveau.`}
-            action="Vider"
+            title={t(
+              `Vider le site « ${site} » ?`,
+              `Clear the site "${site}"?`
+            )}
+            description={t(
+              `Les ${people.length} personnes enrôlées, leurs empreintes et leurs appareils seront effacés. Il faudra les enrôler à nouveau.`,
+              `The ${people.length} enrolled ${people.length === 1 ? "person" : "people"}, their templates and their devices will be erased. They will have to enrol again.`
+            )}
+            action={t("Vider", "Clear")}
             onConfirm={() => onClear()}
           />
         )}
@@ -720,6 +826,7 @@ export function PeopleCard({
 // --- Technical details --------------------------------------------------------------
 
 function YawGauge({ yaw }: { yaw: number | null | undefined }) {
+  const t = useT()
   const pos = yaw == null ? 50 : 50 + Math.max(-1, Math.min(1, yaw / 0.6)) * 50
   return (
     <div>
@@ -741,20 +848,20 @@ function YawGauge({ yaw }: { yaw: number | null | undefined }) {
         />
       </div>
       <div className="flex justify-between text-xs text-muted-foreground">
-        <span>← sa droite</span>
-        <span>de face</span>
-        <span>sa gauche →</span>
+        <span>{t("← sa droite", "← their right")}</span>
+        <span>{t("de face", "frontal")}</span>
+        <span>{t("sa gauche →", "their left →")}</span>
       </div>
     </div>
   )
 }
 
-const PHASE_LABEL: Record<string, string> = {
-  framing: "Cadrage",
-  before: "Vérification",
-  challenge: "Mouvement",
-  after: "Confirmation",
-  poses: "Cercle",
+const PHASE_LABEL: Record<string, T> = {
+  framing: { fr: "Cadrage", en: "Framing" },
+  before: { fr: "Vérification", en: "Check" },
+  challenge: { fr: "Mouvement", en: "Movement" },
+  after: { fr: "Confirmation", en: "Confirmation" },
+  poses: { fr: "Cercle", en: "Circle" },
 }
 
 function Tile({
@@ -800,6 +907,8 @@ export function TechCard({
   onRenewDevice: () => void
   disabled: boolean
 }) {
+  const t = useT()
+  const { lang } = useLang()
   const [open, setOpen] = useState(true)
   const f = view.frame
   const p = f?.progress
@@ -811,20 +920,23 @@ export function TechCard({
   const keyId = view.ready?.device?.key_id
   const step =
     view.status === "done"
-      ? "Terminée"
+      ? t("Terminée", "Finished")
       : view.status === "connecting"
-        ? "Connexion"
+        ? t("Connexion", "Connecting")
         : view.status === "running" && view.phase
-          ? (PHASE_LABEL[view.phase] ?? view.phase)
+          ? (PHASE_LABEL[view.phase]?.[lang] ?? view.phase)
           : "—"
   const badges = health
     ? [
-        `clé ${health.key_id}`,
+        t(`clé ${health.key_id}`, `key ${health.key_id}`),
         health.engine,
         health.engine === "onnxruntime"
           ? `${health.workers} × ${health.threads_per_worker} threads`
-          : `${health.workers} travailleurs`,
-        `marge ${fmt(health.margin)}`,
+          : t(
+              `${health.workers} travailleurs`,
+              `${health.workers} ${health.workers === 1 ? "worker" : "workers"}`
+            ),
+        t(`marge ${fmt(health.margin)}`, `margin ${fmt(health.margin)}`),
       ]
     : []
   const badgeList = (items: string[]) => (
@@ -846,25 +958,37 @@ export function TechCard({
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
         <CollapsibleTrigger className="group flex items-center gap-2 font-semibold">
           <ChevronDownIcon className="size-4 text-muted-foreground transition-transform group-data-[panel-open]:rotate-180" />
-          Détails techniques
+          {t("Détails techniques", "Technical details")}
         </CollapsibleTrigger>
         <p className="min-w-0 flex-1 text-muted-foreground max-sm:basis-full">
           {open
-            ? "Les images ne vont qu'à ce service. Avec « Mouvement » ou « Témoin », seul le mouvement de tête décide : une vidéo préparée peut encore passer. Le score passif décide en « Auto », « Passive » et « Les deux », sur la médiane de " +
-              (health?.passive_frames ?? 3) +
-              " images."
-            : "Les images ne vont qu'à ce service."}
+            ? t(
+                "Les images ne vont qu'à ce service. Avec « Mouvement » ou « Témoin », seul le mouvement de tête décide : une vidéo préparée peut encore passer. Le score passif décide en « Auto », « Passive » et « Les deux », sur la médiane de " +
+                  (health?.passive_frames ?? 3) +
+                  " images.",
+                'Frames go only to this service. With "Movement" or "Shadow", only the head turn decides: a prepared video can still get through. The passive score decides in "Auto", "Passive" and "Both", on the median of ' +
+                  (health?.passive_frames ?? 3) +
+                  " frames."
+              )
+            : t(
+                "Les images ne vont qu'à ce service.",
+                "Frames go only to this service."
+              )}
         </p>
-        {!open && badgeList([`appareil ${device}`, ...badges])}
+        {!open &&
+          badgeList([t(`appareil ${device}`, `device ${device}`), ...badges])}
       </div>
       <CollapsibleContent className="space-y-4 px-4 pb-4">
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <Tile title="Vivacité">
+          <Tile title={t("Vivacité", "Liveness")}>
             <Rows
               rows={[
-                ["Vivacité passive", fmt(f?.liveness, 3)],
                 [
-                  "Médiane de face",
+                  t("Vivacité passive", "Passive liveness"),
+                  fmt(f?.liveness, 3),
+                ],
+                [
+                  t("Médiane de face", "Frontal median"),
                   p?.passive_median != null ? (
                     <>
                       {fmt(p.passive_median, 3)}{" "}
@@ -874,38 +998,38 @@ export function TechCard({
                     </>
                   ) : (
                     <span className="font-normal text-muted-foreground">
-                      non mesurée
+                      {t("non mesurée", "not measured")}
                     </span>
                   ),
                 ],
                 [
-                  "Médiane en rotation",
+                  t("Médiane en rotation", "Turning median"),
                   p?.passive_turn != null ? (
                     fmt(p.passive_turn, 3)
                   ) : (
                     <span className="font-normal text-muted-foreground">
-                      non mesurée
+                      {t("non mesurée", "not measured")}
                     </span>
                   ),
                 ],
                 [
-                  "Écart à la référence",
+                  t("Écart à la référence", "Deviation from reference"),
                   p?.turn != null && p?.tilt != null ? (
                     `${fmt(p.turn)} / ${fmt(p.tilt)}`
                   ) : (
                     <span className="font-normal text-muted-foreground">
-                      non mesuré
+                      {t("non mesuré", "not measured")}
                     </span>
                   ),
                 ],
               ]}
             />
           </Tile>
-          <Tile title="Pose de la tête">
+          <Tile title={t("Pose de la tête", "Head pose")}>
             <Rows
               rows={[
                 [
-                  "Lacet / tangage",
+                  t("Lacet / tangage", "Yaw / pitch"),
                   f?.yaw != null ? `${fmt(f.yaw)} / ${fmt(f.pitch)}` : "—",
                 ],
               ]}
@@ -917,26 +1041,26 @@ export function TechCard({
           <Tile title="Session">
             <Rows
               rows={[
-                ["Étape", step],
+                [t("Étape", "Step"), step],
                 [
-                  "Visages · qualité",
+                  t("Visages · qualité", "Faces · quality"),
                   f
                     ? `${f.faces ?? 0} · ${f.quality ? (f.quality.ok ? "ok" : f.quality.issues.join(", ")) : "—"}`
                     : "—",
                 ],
-                ["Images analysées", view.frames],
+                [t("Images analysées", "Frames analysed"), view.frames],
                 [
-                  "Analyse serveur",
+                  t("Analyse serveur", "Server analysis"),
                   f?.ms != null
                     ? `${fmt(f.ms, 1)} ms`
                     : f?.busy
-                      ? "occupé"
+                      ? t("occupé", "busy")
                       : "—",
                 ],
               ]}
             />
           </Tile>
-          <Tile title="Appareil">
+          <Tile title={t("Appareil", "Device")}>
             <div className="flex items-center justify-between gap-2">
               <code className="font-mono text-xs whitespace-nowrap">
                 {device}
@@ -946,15 +1070,20 @@ export function TechCard({
                 size="xs"
                 onClick={onRenewDevice}
                 disabled={disabled}
-                title="Simule un autre téléphone (nouvelle clé) : utile après un blocage"
+                title={t(
+                  "Simule un autre téléphone (nouvelle clé) : utile après un blocage",
+                  "Simulates another phone (new key): useful after a lockout"
+                )}
               >
-                <RefreshCwIcon /> Nouvel appareil
+                <RefreshCwIcon /> {t("Nouvel appareil", "New device")}
               </Button>
             </div>
             <div className="mt-3 flex items-baseline justify-between gap-2 text-sm">
-              <span className="text-muted-foreground">Clé prouvée</span>
+              <span className="text-muted-foreground">
+                {t("Clé prouvée", "Proven key")}
+              </span>
               <code className="font-mono text-xs">
-                {keyId ?? "à l'identification"}
+                {keyId ?? t("à l'identification", "on identification")}
               </code>
             </div>
             <div className="mt-3">{badgeList(badges)}</div>
@@ -963,7 +1092,7 @@ export function TechCard({
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-              Assertion signée
+              {t("Assertion signée", "Signed assertion")}
             </h3>
             <Button
               variant="outline"
@@ -973,10 +1102,12 @@ export function TechCard({
                 assertion &&
                 navigator.clipboard
                   .writeText(assertion)
-                  .then(() => toast.success("Assertion copiée"))
+                  .then(() =>
+                    toast.success(t("Assertion copiée", "Assertion copied"))
+                  )
               }
             >
-              <CopyIcon /> Copier
+              <CopyIcon /> {t("Copier", "Copy")}
             </Button>
           </div>
           <pre className="max-h-56 overflow-auto rounded-lg border bg-muted/30 p-3 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap">

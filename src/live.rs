@@ -40,7 +40,7 @@
 //! face size (48 to 187 px) nor the yaw (up to 0.6) noticeably changes
 //! a real face's score: a single threshold is enough.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     gallery::Ranked,
@@ -50,7 +50,7 @@ use crate::{
 };
 
 /// How to prove that a real person is in front of the camera (identification).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LivenessMode {
     /// Head turn only (default).

@@ -2,6 +2,7 @@ import { useState } from "react"
 import { KeyRoundIcon } from "lucide-react"
 
 import { ADMIN_TOKEN_KEY } from "@/lib/api"
+import { useT } from "@/lib/i18n"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -17,22 +18,26 @@ export function savedAdminToken() {
   return sessionStorage.getItem(ADMIN_TOKEN_KEY) ?? ""
 }
 
-/** Asks for the administrator token (FACE_ADMIN_TOKEN); it stays in this tab. */
+/** Asks for the administrator token (FACE_UNLOCK_ADMIN_TOKEN); it stays in this tab. */
 export function AdminTokenCard({
   onSaved,
 }: {
   onSaved: (token: string) => void
 }) {
+  const t = useT()
   const [draft, setDraft] = useState("")
   return (
     <Card className="mx-auto max-w-md">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <KeyRoundIcon className="size-4" /> Jeton administrateur
+          <KeyRoundIcon className="size-4" />{" "}
+          {t("Jeton administrateur", "Admin token")}
         </CardTitle>
         <CardDescription>
-          Ce service protège l'administration et la surveillance par
-          FACE_ADMIN_TOKEN. Le jeton reste dans cet onglet.
+          {t(
+            "Ce service protège l'administration et la surveillance par FACE_UNLOCK_ADMIN_TOKEN. Le jeton reste dans cet onglet.",
+            "This service protects administration and monitoring with FACE_UNLOCK_ADMIN_TOKEN. The token stays in this tab."
+          )}
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -48,11 +53,11 @@ export function AdminTokenCard({
             type="password"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="Jeton"
+            placeholder={t("Jeton", "Token")}
             autoComplete="off"
           />
           <Button type="submit" disabled={!draft}>
-            Ouvrir
+            {t("Ouvrir", "Open")}
           </Button>
         </form>
       </CardContent>

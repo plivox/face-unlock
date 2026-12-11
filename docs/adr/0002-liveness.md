@@ -51,13 +51,13 @@ Yaw is measured as the offset of the nose from the midpoint between the eyes, di
 
 ### Modes implemented in the prototype
 
-`FACE_LIVENESS` selects one of five modes. The demo can also override it per session.
+`FACE_UNLOCK_LIVENESS` selects one of five modes. The demo can also override it per session.
 
 | Mode | Gesture asked | Accepted when |
 |---|---|---|
 | `challenge` (default) | one head turn | the turn is done (A) |
 | `shadow` | one head turn | the turn is done (A). The passive score is **computed and recorded but never decides**, to measure it on real phones |
-| `auto` | only if the passive score is doubtful | the **median** of the last 3 frontal frames reaches `FACE_PASSIVE_THRESHOLD`. Otherwise the head turn is asked, and A decides |
+| `auto` | only if the passive score is doubtful | the **median** of the last 3 frontal frames reaches `FACE_UNLOCK_PASSIVE_THRESHOLD`. Otherwise the head turn is asked, and A decides |
 | `passive` | never | the median of the last 3 frontal frames reaches the threshold, on a sliding window. Otherwise the session is rejected as `spoof_suspected` after 8 s (B) |
 | `both` | one head turn | the turn is done **and** the median score of the frontal frames **and** of the frames during the turn both reach the threshold (C) |
 
@@ -86,13 +86,13 @@ Each **person + proven device** pair has a trust level, stored with the gallery.
 |---|---|---|
 | `new` | first time, or trust revoked | head turn |
 | `known` | 3 successes | head turn |
-| `trusted` | 10 successes on at least 3 different days (`FACE_TRUST_SUCCESSES`, `FACE_TRUST_DAYS`) | **passive score first**: no gesture if the median of 3 frames is clear, head turn otherwise |
+| `trusted` | 10 successes on at least 3 different days (`FACE_UNLOCK_TRUST_SUCCESSES`, `FACE_UNLOCK_TRUST_DAYS`) | **passive score first**: no gesture if the median of 3 frames is clear, head turn otherwise |
 
 Safeguards:
 
 - Only in `challenge` mode. In `shadow` (the pilot) and `both`, trust changes nothing.
 - Never passive-only: a doubtful score always falls back to the head turn, since MiniFASNet is not calibrated on phones yet.
-- **Spot checks**: about one trusted session in five (`FACE_TRUST_SPOT_CHECK`) still asks for the head turn, drawn at random, so a prepared video cannot count on the lighter path.
+- **Spot checks**: about one trusted session in five (`FACE_UNLOCK_TRUST_SPOT_CHECK`) still asks for the head turn, drawn at random, so a prepared video cannot count on the lighter path.
 - Trust is **revoked** on the first failure targeting the person from that device, on any `spoof_suspected` from the device (for every person on it), when the person is locked out (on all their devices), after 30 days without use, or by an admin. Promotions and revocations are security events.
 - The server alone decides; the client cannot ask for a lighter check. The assertion says how liveness was checked (`liveness`: `head_turn` or `passive`) and which key and level were used, so that PHP can require a head turn for a sensitive action.
 
@@ -112,7 +112,7 @@ Enrolment and the management of people are part of the liveness story: whoever c
 | `DELETE /v1/admin/people/{id}/recent?site=` | Erase recent embeddings; the anchors stay |
 | `DELETE /v1/admin/people/{id}/devices/{key}?site=` | Revoke one device's trust for that person |
 
-- Every route needs `Authorization: Bearer <FACE_ADMIN_TOKEN>` (`401` otherwise). Without a configured token they exist only in demo mode; elsewhere they answer `404`. The former `/v1/demo/*` routes are gone.
+- Every route needs `Authorization: Bearer <FACE_UNLOCK_ADMIN_TOKEN>` (`401` otherwise). Without a configured token they exist only in demo mode; elsewhere they answer `404`. The former `/v1/demo/*` routes are gone.
 - **Enrolment outside demo mode** uses the same WebSocket circle, with the admin token in the `hello`. The admin is present, so the enrolment itself goes through the head-turn circle and the passive score is recorded: an admin cannot enrol a photo without noticing.
 - The caller can give **its own person ID** (`person_id`, for example an employee number, 1–64 characters of `A-Z a-z 0-9 . _ -`). The assertion carries it in `sub`, so PHP maps it to its user without a lookup table. Enrolling the same ID again adds to that person and updates the name. Without it, people get `pNNN`; a deleted person's number is never reused.
 - Every enrolment, deletion, site clearing and revocation is a security event (`person_enrolled`, `admin_person_deleted`, `admin_site_cleared`, `trust_revoked`) and is counted in `/v1/stats`.
@@ -256,7 +256,7 @@ No mode protects against an **injected stream**, and personal phones make this t
 5. **`auto` is not recommended for production.** It is faster, at about 0.3 s without a gesture, but weaker than `challenge` alone. `passive` alone is not used either.
 6. **The passive score decides on a median**, never on every frame: 3 frontal frames in `auto` and `passive`; in `both`, all frontal frames and, separately, the frames of the head turn.
 7. **Repeated failures are limited** (implemented): 5 failures per device or 3 per targeted person within 15 minutes, then PIN only until the oldest failures leave the window. Every failure counts, including a session dropped mid-challenge after a frontal capture.
-8. **Monitoring is part of the system** (implemented): counters by outcome, passive-score histograms, per-device statistics and security events, exposed on `/metrics` and `/v1/stats` behind `FACE_ADMIN_TOKEN`.
+8. **Monitoring is part of the system** (implemented): counters by outcome, passive-score histograms, per-device statistics and security events, exposed on `/metrics` and `/v1/stats` behind `FACE_UNLOCK_ADMIN_TOKEN`.
 9. **Enrolment in a circle** (implemented): a still front reference, then a free head turn that fills a 12-sector ring, with one embedding per direction taken on the way (see "Enrolment in a circle").
 10. **Device proof and per-device trust** (implemented): a non-extractable WebCrypto key proves the device; a person + device pair that succeeded with a head turn 10 times on 3 days gets the passive score first, with spot checks, and loses it on any failure (see "Device proof and per-device trust").
 11. **Template update after a safe identification** (implemented): recent embeddings beside the enrolment anchors, under strict conditions (see "Ways to improve", item 9).
@@ -264,8 +264,8 @@ No mode protects against an **injected stream**, and personal phones make this t
 
 ## Consequences
 
-- PHP can rely on the signed assertion alone: the liveness mode is a server setting, and the client cannot choose it outside demo mode (`FACE_DEMO=1`).
-- An admin API (`/v1/admin/*`, `FACE_ADMIN_TOKEN`) lists people and their devices, deletes one person with all their embeddings and device trust (the right to erasure), clears a site, erases recent embeddings and revokes a device. Enrolment outside demo mode needs the same token in the WebSocket `hello`, and can carry the caller's own person ID (an employee number), which the assertion then carries in `sub`. Every change is a security event; the token is shared, so the log does not say which admin acted.
+- PHP can rely on the signed assertion alone: the liveness mode is a server setting, and the client cannot choose it outside demo mode (`FACE_UNLOCK_DEMO=1`).
+- An admin API (`/v1/admin/*`, `FACE_UNLOCK_ADMIN_TOKEN`) lists people and their devices, deletes one person with all their embeddings and device trust (the right to erasure), clears a site, erases recent embeddings and revokes a device. Enrolment outside demo mode needs the same token in the WebSocket `hello`, and can carry the caller's own person ID (an employee number), which the assertion then carries in `sub`. Every change is a security event; the token is shared, so the log does not say which admin acted.
 - If `both` is adopted, every identification needs one gesture, about 1–2 s.
 - The per-device limit is only as good as the device identity. A device that proves its WebCrypto key is identified by that key, so the limit and the trust follow the browser, not a self-declared label. A client that sends no key still announces a `device` field that an attacker can change: the per-device limit is weak for it, and it never earns trust. The per-person limit does not depend on the device.
 - The assertion records how liveness was checked (`liveness`: `head_turn` or `passive`), the device key and its trust level. PHP decides which actions accept `passive`: for example clocking in, but not changing personal data or approving an expense.
@@ -310,17 +310,17 @@ Ordered by expected value for the cost. ✅ marks what is now implemented in the
    - The bigger gain is likely the **camera domain**: reference embeddings taken on the phone that will be used daily. After an admin enrolment, a first supervised session on the person's own phone can add phone embeddings.
    - ✅ **Template update** (implemented): after a high-confidence acceptance, the session embedding (mean of the frontal captures) is added to the person's **recent** embeddings. The enrolment embeddings are **anchors** and are never replaced automatically; identification compares against both. All conditions are required:
      - a head turn completed in the session (so not in `auto` without a gesture, nor in `passive`);
-     - a score of at least the threshold + 0.2, and a lead of at least twice `FACE_MARGIN` over the second candidate;
+     - a score of at least the threshold + 0.2, and a lead of at least twice `FACE_UNLOCK_MARGIN` over the second candidate;
      - a similarity of at least the threshold + 0.2 to **an anchor**, not merely to a recent embedding, so that a profile cannot drift step by step toward another face;
-     - at least 10 minutes since the last update for that person (`FACE_UPDATE_INTERVAL_S`).
+     - at least 10 minutes since the last update for that person (`FACE_UNLOCK_UPDATE_INTERVAL_S`).
 
-     At most 4 recent embeddings per person (`FACE_UPDATE_RECENT`; 0 disables it), the oldest leaving first. This follows glasses, beards, ageing and a phone different from the enrolment device, at the cost of a slow-poisoning risk that the anchors, the margins and the spacing limit. An attacker who is accepted once can add at most one embedding every 10 minutes, and each one must still look like the enrolment. Each addition is logged as a security event and counted (`template_added`); an admin can erase a person's recent embeddings (`/v1/admin/*`). The prototype stores the whole gallery, anchors and recent embeddings, in a local redb file (`FACE_DB`, pure Rust), written on every change and read back at start-up. It is in clear but readable by its owner only, and a database made with another model is refused. Production needs them in the application database, encrypted, under the same retention rules as the anchors.
+     At most 4 recent embeddings per person (`FACE_UNLOCK_UPDATE_RECENT`; 0 disables it), the oldest leaving first. This follows glasses, beards, ageing and a phone different from the enrolment device, at the cost of a slow-poisoning risk that the anchors, the margins and the spacing limit. An attacker who is accepted once can add at most one embedding every 10 minutes, and each one must still look like the enrolment. Each addition is logged as a security event and counted (`template_added`); an admin can erase a person's recent embeddings (`/v1/admin/*`). The prototype stores the whole gallery, anchors and recent embeddings, in a local redb file (`FACE_UNLOCK_DB`, pure Rust), written on every change and read back at start-up. It is in clear but readable by its owner only, and a database made with another model is refused. Production needs them in the application database, encrypted, under the same retention rules as the anchors.
    - The margin over the second candidate, the before/after fusion and multi-pose enrolment in a circle (front, then left, right, up and down in any order; up to 6 embeddings) are implemented. Their effect still has to be measured on real users.
 
 ## Follow-ups
 
 - [ ] Pilot in `shadow` mode on the employees' phones; read `/v1/stats` per device after a few weeks.
-- [ ] Attack set on about 5 phone models (matte print, glossy print, phone, laptop screen, video replay); plot the scores per mode and set `FACE_PASSIVE_THRESHOLD`.
+- [ ] Attack set on about 5 phone models (matte print, glossy print, phone, laptop screen, video replay); plot the scores per mode and set `FACE_UNLOCK_PASSIVE_THRESHOLD`.
 - [ ] Confirm the yaw and pitch directions on a real camera (`Dir::sign` and `LiveSession::direction` in `src/live.rs`). The circle fills whatever the sign, but a wrong sign would mislabel which direction an embedding belongs to.
 - [ ] Give each admin their own credential (or have PHP call the admin API on behalf of a logged-in admin and log who), so that security events name the person who enrolled or deleted someone.
 - [ ] Store recent embeddings with the anchors in production (encrypted, with their `model_id`), and set their retention in the data-protection impact assessment. Measure in the pilot how often updates happen and whether they reduce false rejects on the daily phone.
