@@ -21,6 +21,7 @@ use face_rs::{
     registry::{Catalog, CatalogModel, ModelStore, Pin, Registry},
     settings::LiveSettings,
     server::{AppState, router},
+    tickets::{Ticket, TicketMode, Tickets},
     trust::{TrustRules, TrustStore},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64URL};
@@ -50,6 +51,10 @@ fn state_with(device_token: Option<&str>, demo: bool, admin_token: Option<&str>)
 
 /// `models`: a test catalogue and download directory; otherwise the real ones.
 fn build_state(device_token: Option<&str>, demo: bool, admin_token: Option<&str>, models: Option<ModelStore>) -> Arc<AppState> {
+    Arc::new(base_state(device_token, demo, admin_token, models))
+}
+
+fn base_state(device_token: Option<&str>, demo: bool, admin_token: Option<&str>, models: Option<ModelStore>) -> AppState {
     let spec = recognizer_spec("edgeface_base").unwrap();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("models");
     let pool = Pool::start(dir.clone(), spec, 1, 2, 4).unwrap();
@@ -69,7 +74,7 @@ fn build_state(device_token: Option<&str>, demo: bool, admin_token: Option<&str>
     live.enroll_still_yaw = 1.0; // the photo and its mirror image alternate: "still" on average
     live.enroll_still_pitch = 1.0;
     live.enroll_timeout_s = 6.0;
-    Arc::new(AppState {
+    AppState {
         gallery: Gallery::new(pool.model_id.clone()),
         pool,
         signer: Signer::from_seed([3; 32]),
@@ -83,7 +88,8 @@ fn build_state(device_token: Option<&str>, demo: bool, admin_token: Option<&str>
         web_dir: "web/dist".into(),
         trust: TrustStore::memory(TrustRules { successes: 2, days: 1, spot_check: 0.0, ..TrustRules::default() }),
         models: Arc::new(models),
-    })
+        tickets: None,
+    }
 }
 
 async fn serve(state: Arc<AppState>) -> String {
@@ -733,4 +739,115 @@ fn every_route_is_in_the_openapi_description() {
     for r in routes {
         assert!(spec.contains(&format!("\n  {r}:\n")), "{r} missing from docs/openapi.yaml");
     }
+}
+
+const TICKET_SECRET: &[u8] = b"test secret shared with ecoPro, 32+ bytes";
+
+/// The first reply to a hello: `ready`, or the refusal.
+async fn first_reply(url: &str, hello: Value) -> Value {
+    let (mut ws, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    ws.send(Message::Text(hello.to_string().into())).await.unwrap();
+    recv(&mut ws).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tickets_decide_who_is_enrolled_and_bind_the_assertion() {
+    // Outside demo, with a shared device token: the ticket replaces it.
+    let mut s = base_state(Some("shared"), false, Some("adm"), None);
+    s.tickets = Some(Tickets::new(TICKET_SECRET).unwrap());
+    let app = Arc::new(s);
+    let url = serve(app.clone()).await;
+    let (lena, lena_flip) = (png_as_jpeg("lena"), png_as_jpeg("lena_flip"));
+    assert_eq!(http(&app, "GET", "/health", None).await.1["tickets"], "required");
+
+    // Without a ticket, nothing opens: neither the device token nor the admin token is enough.
+    let r = first_reply(&url, json!({"type": "hello", "site": "s1", "device_token": "shared"})).await;
+    assert_eq!(r["detail"], "ticket_required", "{r}");
+    let r = first_reply(&url, json!({"type": "hello", "site": "s1", "device_token": "shared", "mode": "enroll",
+                                     "name": "Lena", "person_id": "E-7", "admin_token": "adm"})).await;
+    assert_eq!(r["detail"], "ticket_required", "{r}");
+
+    // The admin API issues tickets: token required, fields checked.
+    let auth = [("authorization", "Bearer adm"), ("content-type", "application/json")];
+    let issue = |body: Value| {
+        let app = app.clone();
+        async move { http_full(&app, "POST", "/v1/admin/tickets", &auth, Some(body)).await }
+    };
+    let (status, _, _) = http_full(&app, "POST", "/v1/admin/tickets", &[], Some(json!({"mode": "identify", "site": "s1"}))).await;
+    assert_eq!(status, 401);
+    let (status, _, r) = issue(json!({"mode": "enroll", "site": "s1", "name": "Lena"})).await;
+    assert_eq!((status, r["field"].as_str()), (400, Some("person_id")), "{r}");
+    let (status, _, r) = issue(json!({"mode": "identify", "site": "s1", "ttl_s": 3600})).await;
+    assert_eq!((status, r["field"].as_str()), (400, Some("ttl_s")), "{r}");
+    let (status, _, r) = issue(json!({"mode": "enroll", "site": "s1", "person_id": "E-7", "name": "Lena"})).await;
+    assert_eq!(status, 201, "{r}");
+    let enrol = r["ticket"].as_str().unwrap().to_owned();
+
+    // The page may not change the person, the site or the mode; the ticket is used anyway.
+    let r = first_reply(&url, json!({"type": "hello", "ticket": enrol, "person_id": "E-8"})).await;
+    assert_eq!(r["detail"], "ticket_mismatch", "{r}");
+    let r = first_reply(&url, json!({"type": "hello", "ticket": enrol})).await;
+    assert_eq!(r["detail"], "ticket_already_used", "{r}");
+
+    // A valid ticket enrols the person it names, with nothing else in the hello.
+    let (_, _, r) = issue(json!({"mode": "enroll", "site": "s1", "person_id": "E-7", "name": "Lena"})).await;
+    let enrol = r["ticket"].as_str().unwrap().to_owned();
+    let (_, r) = session(&url, json!({"type": "hello", "ticket": enrol, "mode": "enroll"}), head_turn(&lena, &lena_flip)).await;
+    assert_eq!((r["status"].as_str(), r["person"]["id"].as_str(), r["person"]["name"].as_str()),
+               (Some("enrolled"), Some("E-7"), Some("Lena")), "{r}");
+    let r = first_reply(&url, json!({"type": "hello", "ticket": enrol})).await;
+    assert_eq!(r["detail"], "ticket_already_used", "{r}");
+
+    // Changed, foreign or expired tickets are refused.
+    let tickets = Tickets::new(TICKET_SECRET).unwrap();
+    let identify = |jti: &str, exp: u64| Ticket {
+        jti: jti.into(), mode: TicketMode::Identify, site: "s1".into(), person_id: None, name: None, exp,
+    };
+    let now = face_rs::tickets::now();
+    let good = tickets.issue(&identify("t-1", now + 120));
+    // Same signature, another site.
+    let sig = good.rsplit_once('.').unwrap().1;
+    let other_site = Ticket { site: "s2".into(), ..identify("t-1", now + 120) };
+    let forged = format!("ft1.{}.{sig}", B64URL.encode(serde_json::to_vec(&other_site).unwrap()));
+    assert_eq!(first_reply(&url, json!({"type": "hello", "ticket": forged})).await["detail"], "invalid_ticket");
+    let foreign = Tickets::new(b"not the secret shared with face-rs!!").unwrap().issue(&identify("t-2", now + 120));
+    assert_eq!(first_reply(&url, json!({"type": "hello", "ticket": foreign})).await["detail"], "invalid_ticket");
+    let expired = tickets.issue(&identify("t-3", now - 1));
+    assert_eq!(first_reply(&url, json!({"type": "hello", "ticket": expired})).await["detail"], "ticket_expired");
+
+    // Identification: the assertion carries the ticket back.
+    let (sk, pk) = device_key(9);
+    let (_, r) = session_as(&url, json!({"type": "hello", "ticket": good, "site": "s1", "device": "phone-a"}),
+                            Some((&sk, &pk, false)), head_turn(&lena, &lena_flip)).await;
+    assert_eq!(r["status"], "accepted", "{r}");
+    let claims = verify(r["assertion"].as_str().unwrap(), &app.signer.public_key()).unwrap();
+    assert_eq!((claims["sub"].as_str(), claims["site"].as_str(), claims["ticket"].as_str()),
+               (Some("E-7"), Some("s1"), Some("t-1")), "{claims}");
+
+    let req = axum::http::Request::get("/metrics").header("authorization", "Bearer adm").body(Body::empty()).unwrap();
+    let body = router(app.clone()).oneshot(req).await.unwrap().into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8(body.to_vec()).unwrap();
+    for kind in ["ticket_missing", "ticket_mismatch", "ticket_replayed", "ticket_bad_signature", "ticket_expired"] {
+        assert!(text.contains(&format!(r#"face_security_events_total{{kind="{kind}"}}"#)), "{kind}\n{text}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tickets_are_optional_in_demo_and_refused_when_not_enabled() {
+    let mut s = base_state(None, true, None, None);
+    s.tickets = Some(Tickets::new(TICKET_SECRET).unwrap());
+    let app = Arc::new(s);
+    assert_eq!(http(&app, "GET", "/health", None).await.1["tickets"], "optional");
+    let url = serve(app).await;
+    let r = first_reply(&url, json!({"type": "hello", "site": "s1"})).await;
+    assert_eq!(r["type"], "ready", "{r}");
+
+    // Without a secret, a ticket cannot be checked: refused rather than ignored.
+    let app = state(None);
+    assert_eq!(http(&app, "GET", "/health", None).await.1["tickets"], "off");
+    let url = serve(app).await;
+    let r = first_reply(&url, json!({"type": "hello", "site": "s1", "ticket": "ft1.e30.AAAA"})).await;
+    assert_eq!(r["detail"], "tickets_not_enabled", "{r}");
+    let r = first_reply(&url, json!({"type": "hello"})).await;
+    assert_eq!(r["detail"], "site_required", "{r}");
 }

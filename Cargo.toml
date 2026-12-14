@@ -1,6 +1,6 @@
 [package]
 name = "face-rs"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Prototype: face analysis and live authentication (YuNet + EdgeFace/SFace, tract or ONNX Runtime)"
 license = "MIT"
@@ -23,6 +23,7 @@ rand = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+hmac = "0.12"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "fs", "io-util"] }
 tower-http = { version = "0.6", features = ["fs", "cors"] }
 tract-onnx = { version = "0.23.11", optional = true }

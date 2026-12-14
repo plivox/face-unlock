@@ -41,7 +41,9 @@
 //!   FACE_UNLOCK_ALLOWED_ORIGINS  browser origins allowed to call the API (CORS) and to open
 //!                              /v1/live, comma separated (https://app.example.com); empty: no
 //!                              CORS, and /v1/live accepts any origin
-//!   FACE_UNLOCK_DEVICE_TOKEN   if set, required in the /v1/live hello
+//!   FACE_UNLOCK_TICKET_SECRET  secret shared with the calling application, at least 32 bytes: each
+//!                              /v1/live session then needs a ticket it signed (optional in demo)
+//!   FACE_UNLOCK_DEVICE_TOKEN   if set, required in the /v1/live hello (sessions without a ticket)
 //!   FACE_UNLOCK_SIGNING_KEY    Ed25519 key (32 bytes in base64url); otherwise a random key
 //!   FACE_UNLOCK_DEMO           1: /demo/ application and enrolment via the camera
 //!   FACE_UNLOCK_WEB_DIR        compiled demo application (default web/dist)
@@ -62,6 +64,7 @@ use face_rs::{
     pool::Pool,
     registry::{Catalog, ModelStore, Registry},
     settings::LiveSettings,
+    tickets::Tickets,
     server::{AppState, router},
     trust::{TrustRules, TrustStore},
 };
@@ -125,8 +128,16 @@ async fn main() -> Result<()> {
     if !persistent_key {
         tracing::warn!("FACE_UNLOCK_SIGNING_KEY absente : clé de signature aléatoire, valable jusqu'au redémarrage");
     }
-    if device_token.is_none() {
-        tracing::warn!("FACE_UNLOCK_DEVICE_TOKEN absent : n'importe quel client peut ouvrir une session");
+    let tickets = Tickets::from_env()?;
+    match (&tickets, &device_token) {
+        (Some(_), _) if !demo => tracing::info!("tickets de session obligatoires (FACE_UNLOCK_TICKET_SECRET)"),
+        (Some(_), _) => tracing::info!("tickets de session acceptés, facultatifs en démo"),
+        (None, None) => tracing::warn!(
+            "ni FACE_UNLOCK_TICKET_SECRET ni FACE_UNLOCK_DEVICE_TOKEN : n'importe quel client peut ouvrir une session"
+        ),
+        (None, Some(_)) => tracing::warn!(
+            "FACE_UNLOCK_DEVICE_TOKEN seul : jeton partagé connu de chaque page ; préférez les tickets (FACE_UNLOCK_TICKET_SECRET)"
+        ),
     }
     if live.liveness.uses_passive() && !pool.has_liveness {
         bail!("FACE_UNLOCK_LIVENESS={:?} demande les modèles MiniFASNet (minifasnet_*.onnx) dans {}", live.liveness, models_dir.display());
@@ -179,7 +190,7 @@ async fn main() -> Result<()> {
         tracing::info!(origins = ?allowed_origins, "origines autorisées (CORS et /v1/live)");
     }
     let state = Arc::new(AppState {
-        gallery, pool, signer, live, device_token, demo, trust, models, allowed_origins,
+        gallery, pool, signer, live, device_token, demo, trust, models, allowed_origins, tickets,
         limiter: Limiter::new(limits), metrics: Metrics::default(), admin_token,
         web_dir: env_or("FACE_UNLOCK_WEB_DIR", PathBuf::from("web/dist"))?,
     });

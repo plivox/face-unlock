@@ -19,6 +19,7 @@ The payload is a JSON object:
 | `liveness` | how liveness was checked: `head_turn` or `passive` (trusted device) |
 | `device_key`, `trust` | the proven device key (or `null`) and its trust level for this person |
 | `iat`, `exp` | issued at, expires 60 s later |
+| `ticket` | only for a session opened with a [ticket](tickets.md): the ticket's `jti` |
 
 ## Checks
 
@@ -26,7 +27,8 @@ The payload is a JSON object:
 2. Verify the signature with the key from `GET /v1/keys` whose `kid` matches.
 3. Check `exp`, `aud`, `site` and `device`.
 4. Accept each `jti` only once (keep it until its `exp`).
-5. Only then open the session of `sub`. For a sensitive action, require `liveness === "head_turn"`.
+5. With [tickets](tickets.md), check that `ticket` is the `jti` you issued for this login attempt.
+6. Only then open the session of `sub`. For a sensitive action, require `liveness === "head_turn"`.
 
 ## Example in Node.js
 
@@ -36,7 +38,7 @@ No dependency: `node:crypto` supports Ed25519 (Node.js 16 and later).
 import { createPublicKey, verify } from "node:crypto"
 
 /** Returns the assertion's claims if it is valid and fresh, otherwise null. */
-export function verifyAssertion(assertion, publicKey, { site, device, seen }) {
+export function verifyAssertion(assertion, publicKey, { site, device, ticket, seen }) {
   const [prefix, payload, signature, extra] = assertion.split(".")
   if (prefix !== "face1" || !payload || !signature || extra !== undefined) return null
 
@@ -49,6 +51,8 @@ export function verifyAssertion(assertion, publicKey, { site, device, seen }) {
   const now = Math.floor(Date.now() / 1000)
   if (claims.exp <= now || claims.aud !== "kiosk") return null
   if (claims.site !== site || claims.device !== device) return null
+  // ticket: the jti of the ticket issued for this login attempt, if any.
+  if (ticket !== undefined && claims.ticket !== ticket) return null
   if (seen.has(claims.jti)) return null // a replay; keep each jti until its exp
   seen.add(claims.jti)
   return claims

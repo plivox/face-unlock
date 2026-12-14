@@ -1,14 +1,15 @@
 asyncapi: 3.0.0
 info:
   title: face-rs live session
-  version: 0.2.0
+  version: 0.3.0
   license:
     name: MIT
   description: |
     The WebSocket `/v1/live`: one connection is one identification or
     enrolment session. Prose reference: docs/api.md.
 
-    1. The client sends `hello`. With `device_key`, the server first sends
+    1. The client sends `hello`, with a session ticket when
+       `FACE_UNLOCK_TICKET_SECRET` is set (docs/tickets.md). With `device_key`, the server first sends
        `device_challenge` and waits for `device_proof` (5 s).
     2. The server answers `ready` (or `result` `too_many_attempts`, or `error`).
     3. The client sends one JPEG frame (binary) and waits for the `frame`
@@ -88,17 +89,18 @@ components:
       contentType: application/json
       payload:
         type: object
-        required: [type, site]
+        required: [type]
         properties:
           type: { const: hello }
-          site: { type: string, description: Gallery to search (1:N identification per site). }
+          ticket: { type: string, description: "Session ticket `ft1.…` signed by the application's server; required when tickets are. It sets `mode`, `site`, `name` and `person_id`: the hello may repeat them, not change them." }
+          site: { type: string, description: "Gallery to search (1:N identification per site). Required without a ticket." }
           device: { type: string, description: "Claimed device ID, for the attempt limit and monitoring (`unknown` by default)." }
-          device_token: { type: string, description: "Required if `FACE_UNLOCK_DEVICE_TOKEN` is set." }
+          device_token: { type: string, description: "Required if `FACE_UNLOCK_DEVICE_TOKEN` is set, for sessions without a ticket." }
           device_key: { type: string, description: "The device's ECDSA P-256 public key (`raw`, 65 bytes, base64url)." }
           mode: { type: string, enum: [identify, enroll], default: identify }
           name: { type: string, description: First name of the person to enrol (with `enroll`). }
           person_id: { type: string, pattern: "^[A-Za-z0-9._-]{1,64}$", description: "The person's ID in the caller's system; the assertion carries it in `sub`." }
-          admin_token: { type: string, description: "`FACE_UNLOCK_ADMIN_TOKEN`, to enrol outside demo mode." }
+          admin_token: { type: string, description: "`FACE_UNLOCK_ADMIN_TOKEN`, to enrol outside demo mode without tickets." }
           liveness: { $ref: "#/components/schemas/LivenessMode", description: Demo only. }
           lang: { type: string, enum: [fr, en], default: fr, description: "Language of `hint` and `text`." }
     deviceProof:
@@ -253,7 +255,7 @@ components:
               second_score: { type: [number, "null"] }
               before_score: { type: number }
               after_score: { type: number }
-              assertion: { type: string, description: "`face1.<payload>.<signature>`, Ed25519; see docs/assertions.md." }
+              assertion: { type: string, description: "`face1.<payload>.<signature>`, Ed25519; see docs/assertions.md. With a ticket, its `ticket` claim is the ticket's `jti`." }
               template_update:
                 type: object
                 properties:
@@ -311,6 +313,13 @@ components:
             type: string
             enum:
               - hello_expected
+              - ticket_required
+              - invalid_ticket
+              - ticket_expired
+              - ticket_already_used
+              - ticket_mismatch
+              - tickets_not_enabled
+              - site_required
               - invalid_device_token
               - invalid_device_proof
               - enroll_not_allowed

@@ -12,6 +12,7 @@
 //! - `limits`: attempt limit per device and per targeted person.
 //! - `metrics`: counters and passive score distribution, for monitoring.
 //! - `registry`: catalogue of published models (OCI artifacts) and their download.
+//! - `tickets`: one-time session permissions signed by the calling application.
 
 pub mod align;
 pub mod assertion;
@@ -31,5 +32,6 @@ pub mod recognizer;
 pub mod registry;
 pub mod server;
 pub mod settings;
+pub mod tickets;
 pub mod trust;
 pub mod yunet;

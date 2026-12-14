@@ -11,12 +11,16 @@
 //!   DELETE /v1/admin/people/{id}?site=           delete a person                     } (Bearer),
 //!   DELETE /v1/admin/people/{id}/recent?site=    erase their recent templates        } or demo
 //!   DELETE /v1/admin/people/{id}/devices/{key}   revoke a device's trust             } only
+//!   GET, PATCH, DELETE /v1/admin/settings        decision settings                   }
+//!   POST /v1/admin/tickets                       issue a session ticket              }
 //!   GET  /metrics       counters in Prometheus format      } FACE_UNLOCK_ADMIN_TOKEN (Bearer),
 //!   GET  /v1/stats      per-device detail, lockouts (JSON) } or demo only
 //!
 //! /v1/live protocol:
-//!   1. the client sends {"type":"hello","site":…,"device":…,"device_token":…,"mode":"identify"}
-//!      ("enroll" mode with "name", demo only);
+//!   1. the client sends {"type":"hello","ticket":…,"device":…} where the ticket, signed by the
+//!      calling application, says the mode, the site and, to enrol, the person (src/tickets.rs);
+//!      without tickets: {"type":"hello","site":…,"device":…,"device_token":…,"mode":"identify"}
+//!      ("enroll" mode with "name": demo, or the admin token);
 //!   2. the server replies {"type":"ready",…};
 //!   3. the client sends a JPEG image (binary message) and waits for the reply
 //!      {"type":"frame",…} before sending the next one: the rate adapts by itself;
@@ -66,6 +70,7 @@ use crate::{
     settings::{LiveSettings, Patch, SettingError},
     pool::{Pool, PoolError},
     registry::{ModelStore, StartError},
+    tickets::{self, Ticket, TicketMode, Tickets},
 };
 
 const NOT_BUILT: &str = "<!doctype html><meta charset=utf-8><title>face-rs</title><p>L'application de démonstration n'est pas compilée. Dans <code>web/</code> : <code>bun install &amp;&amp; bun run build</code>, puis rechargez.";
@@ -96,6 +101,19 @@ pub struct AppState {
     pub allowed_origins: Vec<String>,
     /// Catalogue of published models and their downloads.
     pub models: Arc<ModelStore>,
+    /// Session tickets (`FACE_UNLOCK_TICKET_SECRET`): required outside demo when set.
+    pub tickets: Option<Tickets>,
+}
+
+impl AppState {
+    /// `off` (no secret), `optional` (secret, demo) or `required`.
+    pub fn tickets_policy(&self) -> &'static str {
+        match (&self.tickets, self.demo) {
+            (None, _) => "off",
+            (Some(_), true) => "optional",
+            (Some(_), false) => "required",
+        }
+    }
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
@@ -113,6 +131,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/admin/people/{person_id}", axum::routing::delete(admin_delete_person))
         .route("/v1/admin/people/{person_id}/recent", axum::routing::delete(admin_forget_recent))
         .route("/v1/admin/people/{person_id}/devices/{key_id}", axum::routing::delete(admin_revoke_device))
+        .route("/v1/admin/tickets", axum::routing::post(admin_issue_ticket))
         .route("/v1/admin/settings", get(admin_settings).patch(admin_patch_settings).delete(admin_reset_settings))
         .route("/openapi.yaml", get(|| async { yaml(include_str!("../docs/openapi.yaml")) }))
         .route("/asyncapi.yaml", get(|| async { yaml(include_str!("../docs/asyncapi.yaml")) }));
@@ -189,6 +208,7 @@ async fn health(State(app): State<Arc<AppState>>) -> Json<Value> {
         "threads_per_worker": app.pool.threads,
         "key_id": app.signer.key_id,
         "gallery_persistent": app.gallery.persistent(),
+        "tickets": app.tickets_policy(),
         "trust": {
             "enabled": app.trust.rules.enabled,
             "successes": app.trust.rules.successes,
@@ -555,26 +575,80 @@ async fn admin_revoke_device(
     Json(json!({ "revoked": revoked })).into_response()
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TicketRequest {
+    mode: TicketMode,
+    site: String,
+    #[serde(default)]
+    person_id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    /// Lifetime in seconds (default 120, at most `tickets::MAX_TTL_S`).
+    #[serde(default)]
+    ttl_s: Option<u64>,
+}
+
+/// Issues a session ticket, for an application server that would rather ask
+/// the service than sign tickets itself (and for the demo's admin tab).
+async fn admin_issue_ticket(State(app): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> Response {
+    if let Err(r) = admin_allowed(&app, &headers) {
+        return r;
+    }
+    let Some(tickets) = &app.tickets else {
+        return error(StatusCode::CONFLICT, "tickets_not_enabled");
+    };
+    let req: TicketRequest = match serde_json::from_slice(&body) {
+        Ok(r) => r,
+        Err(_) => return error(StatusCode::BAD_REQUEST, "invalid_ticket_request"),
+    };
+    let ttl = req.ttl_s.unwrap_or(120);
+    if ttl == 0 || ttl > tickets::MAX_TTL_S {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "detail": "invalid_ticket_request", "field": "ttl_s" }))).into_response();
+    }
+    let ticket = Ticket {
+        jti: random_hex(16),
+        mode: req.mode,
+        site: req.site.trim().to_owned(),
+        person_id: req.person_id.map(|p| p.trim().to_owned()),
+        name: req.name.map(|n| n.trim().to_owned()),
+        exp: tickets::now() + ttl,
+    };
+    if let Err(field) = ticket.check() {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "detail": "invalid_ticket_request", "field": field }))).into_response();
+    }
+    tracing::info!(target: "face::security", ticket = %ticket.jti, mode = ticket.mode.as_str(), site = %ticket.site,
+                   person = ?ticket.person_id, "ticket émis");
+    let token = tickets.issue(&ticket);
+    (StatusCode::CREATED, Json(json!({ "ticket": token, "jti": ticket.jti, "exp": ticket.exp }))).into_response()
+}
+
 // --- Live authentication ------------------------------------------------------
 
 #[derive(Deserialize)]
 struct Hello {
     r#type: String,
-    site: String,
+    /// Required without a ticket; with one, absent or equal to the ticket's.
+    #[serde(default)]
+    site: Option<String>,
     #[serde(default)]
     device: Option<String>,
     #[serde(default)]
     device_token: Option<String>,
-    #[serde(default = "default_mode")]
-    mode: String,
+    /// `identify` (default) or `enroll`; with a ticket, absent or equal to its mode.
+    #[serde(default)]
+    mode: Option<String>,
     #[serde(default)]
     name: Option<String>,
     /// Enrolment: the person's identifier at the caller (employee number…).
     #[serde(default)]
     person_id: Option<String>,
-    /// Enrolment outside demo: `FACE_UNLOCK_ADMIN_TOKEN`.
+    /// Enrolment outside demo: `FACE_UNLOCK_ADMIN_TOKEN`. Replaced by tickets.
     #[serde(default)]
     admin_token: Option<String>,
+    /// Session ticket signed by the calling application (`ft1.…`).
+    #[serde(default)]
+    ticket: Option<String>,
     /// Demo only: choose the liveness mode for this session.
     #[serde(default)]
     liveness: Option<String>,
@@ -591,10 +665,6 @@ struct Hello {
 struct DeviceProof {
     r#type: String,
     signature: String,
-}
-
-fn default_mode() -> String {
-    "identify".into()
 }
 
 async fn live(State(app): State<Arc<AppState>>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
@@ -845,28 +915,80 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
     if hello.r#type != "hello" {
         return send(&mut socket, reject("hello_expected")).await;
     }
-    if let Some(expected) = &app.device_token
+    // Ticket: what the calling application allowed for this session, used once.
+    let ticket: Option<Ticket> = match (&app.tickets, &hello.ticket) {
+        (Some(tickets), Some(token)) => match tickets.redeem(token, tickets::now()) {
+            Ok(t) => Some(t),
+            Err(e) => {
+                app.metrics.security(e.metric());
+                tracing::warn!(target: "face::security", site = ?hello.site, device = ?hello.device,
+                               reason = e.metric(), "ticket refusé");
+                return send(&mut socket, reject(e.code())).await;
+            }
+        },
+        (None, Some(_)) => return send(&mut socket, reject("tickets_not_enabled")).await,
+        (Some(_), None) if !app.demo => {
+            app.metrics.security("ticket_missing");
+            return send(&mut socket, reject("ticket_required")).await;
+        }
+        _ => None,
+    };
+    // The ticket replaces the shared device token.
+    if ticket.is_none()
+        && let Some(expected) = &app.device_token
         && !hello.device_token.as_deref().is_some_and(|t| constant_time_eq(t, expected))
     {
         return send(&mut socket, reject("invalid_device_token")).await;
     }
-    // Enrolment: in demo, or with the admin token.
+    // Enrolment: with a ticket, in demo, or with the admin token.
     let admin = match (&app.admin_token, &hello.admin_token) {
         (Some(expected), Some(given)) => constant_time_eq(given, expected),
         _ => false,
     };
-    let mode = match (hello.mode.as_str(), hello.name) {
-        ("identify", _) => Mode::Identify,
-        ("enroll", Some(name)) if (app.demo || admin) && !name.trim().is_empty() => {
-            Mode::Enroll { name: name.trim().to_owned() }
+    let (mode, site, person_id) = match &ticket {
+        Some(t) => {
+            // The page may repeat what the ticket says, never change it.
+            let differs = |given: &Option<String>, signed: Option<&str>| {
+                given.as_deref().is_some_and(|g| Some(g.trim()) != signed.map(str::trim))
+            };
+            if differs(&hello.mode, Some(t.mode.as_str()))
+                || differs(&hello.site, Some(t.site.as_str()))
+                || (t.mode == TicketMode::Enroll
+                    && (differs(&hello.name, t.name.as_deref()) || differs(&hello.person_id, t.person_id.as_deref())))
+            {
+                app.metrics.security("ticket_mismatch");
+                tracing::warn!(target: "face::security", ticket = %t.jti, site = %t.site,
+                               "hello différent du ticket");
+                return send(&mut socket, reject("ticket_mismatch")).await;
+            }
+            let mode = match t.mode {
+                TicketMode::Identify => Mode::Identify,
+                TicketMode::Enroll => Mode::Enroll { name: t.name.clone().unwrap_or_default().trim().to_owned() },
+            };
+            (mode, t.site.clone(), t.person_id.clone())
         }
-        ("enroll", _) => return send(&mut socket, reject("enroll_not_allowed")).await,
-        _ => return send(&mut socket, reject("unknown_mode")).await,
+        None => {
+            let Some(site) = hello.site.clone().filter(|s| !s.trim().is_empty()) else {
+                return send(&mut socket, reject("site_required")).await;
+            };
+            let mode = match (hello.mode.as_deref().unwrap_or("identify"), hello.name.clone()) {
+                ("identify", _) => Mode::Identify,
+                ("enroll", Some(name)) if (app.demo || admin) && !name.trim().is_empty() => {
+                    Mode::Enroll { name: name.trim().to_owned() }
+                }
+                ("enroll", _) => return send(&mut socket, reject("enroll_not_allowed")).await,
+                _ => return send(&mut socket, reject("unknown_mode")).await,
+            };
+            let person_id = hello.person_id.clone().filter(|_| matches!(mode, Mode::Enroll { .. }));
+            if person_id.as_deref().is_some_and(|id| !crate::gallery::valid_id(id)) {
+                return send(&mut socket, reject("invalid_person_id")).await;
+            }
+            (mode, site, person_id)
+        }
     };
-    let person_id = hello.person_id.filter(|_| matches!(mode, Mode::Enroll { .. }));
-    if person_id.as_deref().is_some_and(|id| !crate::gallery::valid_id(id)) {
-        return send(&mut socket, reject("invalid_person_id")).await;
-    }
+    let mode_name = if matches!(mode, Mode::Enroll { .. }) { "enroll" } else { "identify" };
+    let enrolled_by = if ticket.is_some() { "ticket" } else if admin { "admin" } else { "demo" };
+    let ticket_id = ticket.map(|t| t.jti);
     // Liveness mode: the service's, or the one requested by the demo.
     let live = app.live.get();
     let mut cfg = live.clone();
@@ -882,7 +1004,6 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
     if cfg.liveness.uses_passive() && !app.pool.has_liveness {
         return send(&mut socket, reject("passive_liveness_unavailable")).await;
     }
-    let site = hello.site;
     // Device proof: sign a random number with the non-exportable key.
     let device_key = match &hello.device_key {
         None => None,
@@ -921,7 +1042,7 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
     let session_id = random_hex(8);
     let liveness_mode = cfg.liveness;
     let mut session = LiveSession::new(mode.clone(), cfg, rand::random::<bool>());
-    let mut log = SessionLog::new(app.clone(), &session_id, &hello.mode, &site, &device);
+    let mut log = SessionLog::new(app.clone(), &session_id, mode_name, &site, &device);
     log.device_key = device_key.clone();
     // Trusted device: passive score first, unless a spot check.
     if let (Some(key), Mode::Identify) = (&device_key, &mode)
@@ -937,9 +1058,10 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
         }
     }
     log.liveness = serde_json::to_value(liveness_mode)?.as_str().unwrap_or_default().to_owned();
-    tracing::info!(session = %session_id, mode = %hello.mode, site = %site, device = %device, liveness = ?liveness_mode, "session ouverte");
+    tracing::info!(session = %session_id, mode = mode_name, site = %site, device = %device, ticket = ?ticket_id,
+                   liveness = ?liveness_mode, "session ouverte");
     send(&mut socket, json!({
-        "type": "ready", "session_id": session_id, "mode": hello.mode, "site": site,
+        "type": "ready", "session_id": session_id, "mode": mode_name, "site": site,
         "model_id": app.pool.model_id, "threshold": round(live.threshold as f64, 3),
         "timeout_s": live.timeout_for(&mode),
         "challenge_steps": live.challenge_steps,
@@ -949,7 +1071,7 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
         "device": { "key_id": device_key, "passive_first": log.passive_first, "spot_check": log.spot_check },
         // Requested movements (offset from the reference), to draw the progress.
         "targets": {
-            "yaw": round(if hello.mode == "enroll" { live.enroll_turn_yaw } else { live.turn_yaw } as f64, 3),
+            "yaw": round(if mode_name == "enroll" { live.enroll_turn_yaw } else { live.turn_yaw } as f64, 3),
             "pitch_up": round(live.enroll_pitch_up as f64, 3),
             "pitch_down": round(live.enroll_pitch as f64, 3),
         },
@@ -1079,7 +1201,7 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
                     }
                     log.trust = trust.clone();
                     let iat = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-                    let claims = json!({
+                    let mut claims = json!({
                         "iss": "face-rs", "aud": "kiosk", "kid": app.signer.key_id,
                         "sub": best.person_id, "site": site, "device": device,
                         "sid": session_id, "jti": random_hex(12),
@@ -1090,6 +1212,10 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
                         "device_key": device_key, "trust": trust.as_ref().map(|t| t.level),
                         "iat": iat, "exp": iat + ASSERTION_TTL_S,
                     });
+                    // The application checks that the assertion answers its own ticket.
+                    if let Some(jti) = &ticket_id {
+                        claims["ticket"] = json!(jti);
+                    }
                     log.code = "accepted".into();
                     log.accepted = Some(best.person_id.clone());
                     log.outcome = format!("reconnu {} (score {:.3}, 2e {:?})", best.person_id, best.score, second_score);
@@ -1121,7 +1247,7 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
                     let id = app.gallery.enroll(&site, person_id.as_deref(), name, &app.pool.model_id, embeddings)?;
                     app.metrics.security("person_enrolled");
                     tracing::info!(target: "face::security", session = %session_id, site = %site, person = %id,
-                                   by = if admin { "admin" } else { "demo" }, templates = n, "personne enrôlée");
+                                   by = enrolled_by, ticket = ?ticket_id, templates = n, "personne enrôlée");
                     log.code = "enrolled".into();
                     log.outcome = format!("enrôlé {id} ({n} empreintes, poses {poses:?})");
                     drop(log);

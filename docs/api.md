@@ -24,7 +24,7 @@ Machine-readable descriptions, to generate a client or check an integration: [op
 | GET | `/health` | Status, model, thresholds | open |
 | GET | `/v1/keys` | Public key of the assertions | open |
 | POST | `/v1/analyze` | Analysis of one image | open (internal network) |
-| GET | `/v1/live` | Live identification (WebSocket); enrolment from the camera | `device_token` if configured; admin token to enrol |
+| GET | `/v1/live` | Live identification (WebSocket); enrolment from the camera | a [ticket](tickets.md) if `FACE_UNLOCK_TICKET_SECRET`; otherwise `device_token` if configured, admin token to enrol |
 | GET | `/v1/stats` | Detailed monitoring (JSON) | admin token |
 | GET | `/metrics` | Prometheus counters | admin token |
 | GET | `/v1/admin/sites` | Sites, with their people and devices | admin token |
@@ -38,6 +38,7 @@ Machine-readable descriptions, to generate a client or check an integration: [op
 | GET | `/v1/admin/settings` | Decision settings in use and at startup | admin token |
 | PATCH | `/v1/admin/settings` | Changes some decision settings, at once | admin token |
 | DELETE | `/v1/admin/settings` | Back to the startup settings | admin token |
+| POST | `/v1/admin/tickets` | Issues a session ticket | admin token |
 | GET | `/openapi.yaml`, `/asyncapi.yaml` | API descriptions | open |
 | GET | `/demo/` | Demo app | demo only |
 
@@ -45,8 +46,9 @@ The service listens on `127.0.0.1:8092` by default: it is meant to stay behind t
 
 ## Authentication of calls
 
-- **Devices:** if `FACE_UNLOCK_DEVICE_TOKEN` is set, the `hello` message of `/v1/live` must contain it (`device_token`). Otherwise any client can open a session; the service says so at startup.
-- **Administration and monitoring:** `/v1/admin/*`, `/v1/stats` and `/metrics` require the header `Authorization: Bearer <FACE_UNLOCK_ADMIN_TOKEN>` (`401 admin_token_required` otherwise). Without `FACE_UNLOCK_ADMIN_TOKEN`, these routes only answer in demo mode (`FACE_UNLOCK_DEMO=1`), without a token; outside demo mode they answer `404`. Enrolment from the camera requires the same token in the `hello` (`admin_token`), except in demo mode. The token is shared: the log does not say which administrator acted.
+- **Sessions:** with `FACE_UNLOCK_TICKET_SECRET` set, each `/v1/live` session needs a ticket signed by the application's server, used once (optional in demo mode). The ticket says the mode, the site and, to enrol, the person; it replaces the device token and the admin token in the `hello`. See [Session tickets](tickets.md).
+- **Devices:** without tickets, if `FACE_UNLOCK_DEVICE_TOKEN` is set, the `hello` message of `/v1/live` must contain it (`device_token`). Otherwise any client can open a session; the service says so at startup.
+- **Administration and monitoring:** `/v1/admin/*`, `/v1/stats` and `/metrics` require the header `Authorization: Bearer <FACE_UNLOCK_ADMIN_TOKEN>` (`401 admin_token_required` otherwise). Without `FACE_UNLOCK_ADMIN_TOKEN`, these routes only answer in demo mode (`FACE_UNLOCK_DEMO=1`), without a token; outside demo mode they answer `404`. Without tickets, enrolment from the camera requires the same token in the `hello` (`admin_token`), except in demo mode. The token is shared: the log does not say which administrator acted.
 - **Browser origin:** with `FACE_UNLOCK_ALLOWED_ORIGINS` set, a browser opening `/v1/live` from another origin than the service's own and the listed ones gets `403 origin_not_allowed` (see [Browser apps on another origin](#browser-apps-on-another-origin)).
 - **Demo:** `FACE_UNLOCK_DEMO=1` opens enrolment from the camera without a token, the choice of liveness mode per session, and administration without a token if `FACE_UNLOCK_ADMIN_TOKEN` is not set. Never in production.
 
@@ -75,7 +77,8 @@ curl -s http://127.0.0.1:8092/health
   "limits": { "window_s": 900, "max_device_failures": 5, "max_person_failures": 3 },
   "workers": 2,
   "threads_per_worker": 2,
-  "gallery_persistent": true, "key_id": "1354b691"
+  "gallery_persistent": true, "key_id": "1354b691",
+  "tickets": "required"
 }
 ```
 
@@ -91,6 +94,7 @@ curl -s http://127.0.0.1:8092/health
 | `key_id` | ID of the signing key (`kid` of the assertions). |
 | `engine` | Inference engine: `tract` (default, pure Rust) or `onnxruntime` (built with `--features ort`). |
 | `gallery_persistent` | `true` if the gallery is stored in a database (`FACE_UNLOCK_DB`), `false` if it is lost on restart. |
+| `tickets` | Session tickets: `off` (no `FACE_UNLOCK_TICKET_SECRET`), `optional` (demo) or `required`. |
 
 ### `GET /v1/keys`
 
@@ -336,6 +340,26 @@ The recognition model is not a setting: templates from two models cannot be comp
 
 Forgets the saved settings and goes back to the startup values. Answers the same report as `GET`.
 
+### `POST /v1/admin/tickets`
+
+Issues a [session ticket](tickets.md), for an application server that would rather ask face-rs than sign tickets itself.
+
+```json
+{ "mode": "enroll", "site": "agence-lausanne", "person_id": "E-1042", "name": "Ada", "ttl_s": 120 }
+```
+
+`person_id` and `name` are required to enrol and not allowed to identify; `ttl_s` is optional (default 120 s, at most 600). The answer, `201`:
+
+```json
+{ "ticket": "ft1.…", "jti": "9c4e1f0b7a2d6e8f3b5c1a9d0e7f2b4c", "exp": 1797062520 }
+```
+
+| Status | `detail` | Cause |
+|---|---|---|
+| 400 | `invalid_ticket_request` | unreadable body or unknown field |
+| 400 | `invalid_ticket_request` (+ `field`) | a wrong field: `site`, `person_id`, `name`, `ttl_s` |
+| 409 | `tickets_not_enabled` | `FACE_UNLOCK_TICKET_SECRET` is not set |
+
 ## Browser apps on another origin
 
 The demo app is served by the service itself. A web app hosted elsewhere (`https://app.example.com`) that calls the service from the browser needs its origin in `FACE_UNLOCK_ALLOWED_ORIGINS` (comma separated, exact origins):
@@ -370,6 +394,19 @@ client                                   server
 
 ### `hello` (client to server)
 
+With a [ticket](tickets.md), the ticket says the mode, the site and the person; the rest is optional:
+
+```json
+{
+  "type": "hello",
+  "ticket": "ft1.eyJqdGkiOi….Zk3q…",
+  "device": "phone-7f3a",
+  "lang": "en"
+}
+```
+
+Without tickets:
+
 ```json
 {
   "type": "hello",
@@ -383,14 +420,15 @@ client                                   server
 | Field | Required | Meaning |
 |---|---|---|
 | `type` | yes | `"hello"` |
-| `site` | yes | Gallery to search (1:N identification per site). |
+| `ticket` | if tickets are required | [Session ticket](tickets.md) signed by the application's server. With it, `site`, `mode`, `name` and `person_id` come from the ticket: the `hello` may repeat them, not change them. |
+| `site` | without a ticket | Gallery to search (1:N identification per site). |
 | `device` | no | Device ID, for the attempt limit and monitoring (`unknown` by default). |
-| `device_token` | if `FACE_UNLOCK_DEVICE_TOKEN` | Shared device token. |
+| `device_token` | if `FACE_UNLOCK_DEVICE_TOKEN`, without a ticket | Shared device token. |
 | `device_key` | no | The device's ECDSA P-256 public key (`raw` format, 65 bytes, base64url): see [Device proof](#device-proof). |
 | `mode` | no | `identify` (default) or `enroll` (demo, or with `admin_token`). |
 | `name` | with `enroll` | First name of the person to enrol. |
 | `person_id` | no, with `enroll` | The person's ID in the caller's system (employee number…), 1 to 64 characters among `A-Z a-z 0-9 . _ -`. The assertion carries it in `sub`. Same ID: the person is completed and their first name updated. Without it, the person is found by first name or gets `pNNN`. |
-| `admin_token` | for `enroll` outside demo | `FACE_UNLOCK_ADMIN_TOKEN`. |
+| `admin_token` | for `enroll` outside demo, without tickets | `FACE_UNLOCK_ADMIN_TOKEN`. Prefer tickets: this token opens the whole admin API. |
 | `liveness` | no | Demo only: liveness mode of this session. |
 | `lang` | no | Language of `hint`, of the challenge `text` and of the result `text`: `fr` (default) or `en`. |
 
@@ -541,9 +579,12 @@ Format: `face1.<payload>.<signature>`, in base64url without padding. The Ed25519
   "sid": "9f2c41d07ab3e815", "jti": "4b1f0c9e2d7a5e3c8f6a1b2d",
   "score": 0.71, "model_id": "edgeface_base:2fe24dc0775e",
   "liveness": "head_turn", "device_key": "k-19ae10e94310", "trust": "known",
-  "iat": 1797062400, "exp": 1797062460
+  "iat": 1797062400, "exp": 1797062460,
+  "ticket": "9c4e1f0b7a2d6e8f3b5c1a9d0e7f2b4c"
 }
 ```
+
+`ticket` is only there when the session was opened with a [ticket](tickets.md): it is the ticket's `jti`.
 
 `liveness` says how liveness was checked: `head_turn` (head movement) or `passive` (passive score alone, trusted device). `device_key` is the proven key (or `null`), `trust` its level for this person. **For a sensitive action, the application can require `liveness = head_turn`.**
 
@@ -553,7 +594,8 @@ The application's server must:
 2. verify the signature with the key from `GET /v1/keys` whose `kid` matches;
 3. check `exp` (60 s after `iat`), `aud`, `site` and `device`;
 4. accept each `jti` only once;
-5. only then open the session of `sub`.
+5. with tickets, check that `ticket` is the `jti` it issued for this login attempt;
+6. only then open the session of `sub`.
 
 Example in Node.js, without dependencies (`node:crypto`); the full version, with the checks, is in [Verifying assertions](assertions.md):
 
@@ -623,11 +665,11 @@ One entry per person + proven device pair, stored with the gallery. Only success
 
 | Status | `detail` |
 |---|---|
-| 400 | `invalid_image`, `invalid_settings`, `invalid_setting` (+ `field`) |
+| 400 | `invalid_image`, `invalid_settings`, `invalid_setting` (+ `field`), `invalid_ticket_request` (+ `field`) |
 | 401 | `admin_token_required` |
 | 403 | `origin_not_allowed` (`/v1/live` from an origin not allowed) |
 | 404 | `not_found` (administration closed), `unknown_person`, `unknown_model` |
-| 409 | `model_not_published`, `model_present`, `download_running`, `passive_liveness_unavailable` |
+| 409 | `model_not_published`, `model_present`, `download_running`, `passive_liveness_unavailable`, `tickets_not_enabled` |
 | 503 | `busy` |
 | 500 | `worker_failed`, `settings_not_saved` |
 
@@ -636,9 +678,16 @@ One entry per person + proven device pair, stored with the gallery. Only success
 | `detail` | Cause |
 |---|---|
 | `hello_expected` | First message other than a `hello`. |
-| `invalid_device_token` | `device_token` missing or wrong. |
+| `ticket_required` | Tickets are required and the `hello` has none. |
+| `invalid_ticket` | Not a ticket, a wrong signature or field, or `exp` more than 10 minutes ahead. |
+| `ticket_expired` | The ticket's `exp` is past. |
+| `ticket_already_used` | The ticket was already used. |
+| `ticket_mismatch` | `mode`, `site`, `name` or `person_id` differs from the ticket's. |
+| `tickets_not_enabled` | A ticket without `FACE_UNLOCK_TICKET_SECRET`. |
+| `site_required` | No `site`, and no ticket. |
+| `invalid_device_token` | `device_token` missing or wrong (sessions without a ticket). |
 | `invalid_device_proof` | `device_key` given, but the signature is missing, wrong or late. |
-| `enroll_not_allowed` | `enroll` outside demo without a valid `admin_token`, or without `name`. |
+| `enroll_not_allowed` | `enroll` without a ticket, outside demo and without a valid `admin_token`, or without `name`. |
 | `invalid_person_id` | `person_id` empty, too long or with other characters. |
 | `unknown_mode` | Unknown `mode`. |
 | `liveness_override_not_allowed` | `liveness` outside demo. |

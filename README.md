@@ -2,6 +2,8 @@
 
 A prototype Rust service that recognises a face from the **camera stream** of a person's phone (or a shared tablet). It frames the face, checks that it is a real head (turn your head on request, optionally a passive liveness score), compares it with the people enrolled on the site, and returns a **signed assertion** (Ed25519) for the calling application.
 
+![The demo app: live camera stage, liveness choices and technical details](docs/images/demo.png)
+
 - Detection with YuNet, recognition with SFace or EdgeFace, passive liveness with MiniFASNet, all ONNX models run on the CPU with [tract](https://github.com/sonos/tract) (pure Rust; ONNX Runtime optional).
 - Live sessions over a WebSocket, a gallery stored in [redb](https://github.com/cberner/redb), device proof and per-device trust, an admin API.
 - A demo web app (React, shadcn/ui) with enrolment, identification, administration and monitoring.
@@ -73,6 +75,7 @@ FACE_UNLOCK_DEMO=1 ./face-rs
 | [Configuration](docs/configuration.md) | running the service, inference engines, environment variables |
 | [How it works](docs/how-it-works.md) | identification, enrolment in a circle, liveness modes, rate limiting, device trust, template update |
 | [Verifying assertions](docs/assertions.md) | the assertion format and how to check it (Node.js example) |
+| [Session tickets](docs/tickets.md) | letting your server allow each session, without a secret in the browser (Node.js example) |
 | [Models](docs/models.md) | published model packages, the catalog, downloading, licences |
 | [API reference](docs/api.md) | every route and WebSocket message, with [OpenAPI](docs/openapi.yaml) and [AsyncAPI](docs/asyncapi.yaml) descriptions |
 | [Development](docs/development.md) | tests, timings, pitfalls |

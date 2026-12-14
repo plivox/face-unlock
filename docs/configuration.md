@@ -65,7 +65,8 @@ With this option, `ort` downloads ONNX Runtime (about 30 MB) on the first build.
 | `FACE_UNLOCK_TRUST_EXPIRY_DAYS` | `30` | days without use before a device starts from zero |
 | `FACE_UNLOCK_ADMIN_TOKEN` | none | token (`Authorization: Bearer …`) for `/v1/admin/*`, `/metrics` and `/v1/stats`; without it, these routes are only served in demo mode |
 | `FACE_UNLOCK_ALLOWED_ORIGINS` | none | browser origins allowed to call the API (CORS) and to open `/v1/live`, comma separated (`https://app.example.com`); see [the API reference](api.md#browser-apps-on-another-origin) |
-| `FACE_UNLOCK_DEVICE_TOKEN` | none | if set, required in the `hello` of every session |
+| `FACE_UNLOCK_TICKET_SECRET` | none | secret shared with the application's server, at least 32 bytes: every `/v1/live` session then needs a [ticket](tickets.md) it signed (optional in demo mode) |
+| `FACE_UNLOCK_DEVICE_TOKEN` | none | if set, required in the `hello` of sessions without a ticket |
 | `FACE_UNLOCK_SIGNING_KEY` | random | Ed25519 key (32 bytes, base64url) for the assertions |
 | `FACE_UNLOCK_DEMO` | off | `1`: the `/demo/` app and enrolment from the camera |
 | `FACE_UNLOCK_WEB_DIR` | `web/dist` | built demo app |

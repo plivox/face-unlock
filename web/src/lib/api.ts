@@ -42,6 +42,8 @@ export interface Health {
   key_id: string
   /** Gallery stored in a database (FACE_UNLOCK_DB), otherwise lost on restart. */
   gallery_persistent: boolean
+  /** Session tickets: off (no secret), optional (demo) or required. */
+  tickets?: "off" | "optional" | "required"
   trust?: {
     enabled: boolean
     successes: number

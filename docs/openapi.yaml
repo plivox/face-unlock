@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: face-rs API
-  version: 0.2.0
+  version: 0.3.0
   license:
     name: MIT
     identifier: MIT
@@ -92,7 +92,9 @@ paths:
       description: |
         Upgrades to a WebSocket. The messages are described in `asyncapi.yaml`
         (`GET /asyncapi.yaml`). With `FACE_UNLOCK_ALLOWED_ORIGINS` set, a browser
-        `Origin` must be the service's own or a listed one.
+        `Origin` must be the service's own or a listed one. With
+        `FACE_UNLOCK_TICKET_SECRET` set, the `hello` must carry a session ticket
+        (docs/tickets.md), except in demo mode.
       responses:
         "101":
           description: Switching to the WebSocket protocol.
@@ -264,6 +266,40 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/tickets:
+    post:
+      tags: [admin]
+      operationId: issueTicket
+      summary: Issue a session ticket
+      description: |
+        Signs a one-time ticket for a `/v1/live` session (docs/tickets.md), for
+        an application server that would rather not sign tickets itself. Never
+        call it from a browser: it needs the admin token.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TicketRequest" }
+      responses:
+        "201":
+          description: The ticket, to hand to the page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IssuedTicket" }
+        "400":
+          description: "`invalid_ticket_request`, with the wrong `field` when one is."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`tickets_not_enabled`: `FACE_UNLOCK_TICKET_SECRET` is not set."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /v1/admin/people:
     get:
@@ -446,10 +482,11 @@ components:
             `unknown_model`, `model_not_published`, `model_present`,
             `download_running`, `invalid_settings`, `invalid_setting`,
             `passive_liveness_unavailable`, `settings_not_saved`,
+            `invalid_ticket_request`, `tickets_not_enabled`,
             `origin_not_allowed`, `busy`, `worker_failed`.
         field:
           type: string
-          description: With `invalid_setting`, the setting out of range.
+          description: With `invalid_setting` or `invalid_ticket_request`, the faulty field.
 
     LivenessMode:
       type: string
@@ -485,6 +522,10 @@ components:
         threads_per_worker: { type: integer }
         key_id: { type: string, description: ID of the signing key (`kid` of the assertions). }
         gallery_persistent: { type: boolean }
+        tickets:
+          type: string
+          enum: ["off", optional, required]
+          description: "Session tickets: `off` (no `FACE_UNLOCK_TICKET_SECRET`), `optional` (demo) or `required`."
         trust:
           type: object
           properties:
@@ -734,6 +775,25 @@ components:
         passive_threshold: { type: number, minimum: 0, maximum: 1 }
         passive_frames: { type: integer, minimum: 1, maximum: 10 }
         challenge_steps: { type: integer, minimum: 1, maximum: 2 }
+
+    TicketRequest:
+      type: object
+      required: [mode, site]
+      additionalProperties: false
+      properties:
+        mode: { type: string, enum: [identify, enroll] }
+        site: { type: string, maxLength: 128, examples: [agence-lausanne] }
+        person_id: { type: string, pattern: "^[A-Za-z0-9._-]{1,64}$", description: "Required to enrol, not allowed to identify." }
+        name: { type: string, maxLength: 200, description: "First name; required to enrol, not allowed to identify." }
+        ttl_s: { type: integer, minimum: 1, maximum: 600, default: 120, description: Lifetime in seconds. }
+
+    IssuedTicket:
+      type: object
+      required: [ticket, jti, exp]
+      properties:
+        ticket: { type: string, description: "`ft1.<payload>.<mac>`, HMAC-SHA256." }
+        jti: { type: string, description: "Ticket ID; the assertion carries it back as `ticket`." }
+        exp: { type: integer, description: Expiry, Unix seconds. }
 
     SettingsReport:
       type: object
