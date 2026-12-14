@@ -2,12 +2,12 @@
 
 A prototype Rust service that recognises a face from the **camera stream** of a person's phone (or a shared tablet). It frames the face, checks that it is a real head (turn your head on request, optionally a passive liveness score), compares it with the people enrolled on the site, and returns a **signed assertion** (Ed25519) for the calling application.
 
-![The demo app: live camera stage, liveness choices and technical details](docs/images/demo.png)
-
 - Detection with YuNet, recognition with SFace or EdgeFace, passive liveness with MiniFASNet, all ONNX models run on the CPU with [tract](https://github.com/sonos/tract) (pure Rust; ONNX Runtime optional).
 - Live sessions over a WebSocket, a gallery stored in [redb](https://github.com/cberner/redb), device proof and per-device trust, an admin API.
 - A demo web app (React, shadcn/ui) with enrolment, identification, administration and monitoring.
 - Models published as OCI artifacts on ghcr.io, downloaded with `face-rs pull-models` or from the admin tab.
+
+![The demo app: live camera stage, liveness choices and technical details](docs/images/demo.png)
 
 > EdgeFace is licensed CC BY-NC-SA 4.0: evaluation only, see [ADR 0001](docs/adr/0001-face-recognition-model.md). The service works the same with SFace (Apache-2.0), the default model.
 
