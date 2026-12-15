@@ -147,7 +147,7 @@ pub fn now() -> u64 {
 impl Tickets {
     pub fn new(secret: &[u8]) -> Result<Self> {
         if secret.len() < MIN_SECRET_LEN {
-            bail!("FACE_UNLOCK_TICKET_SECRET : au moins {MIN_SECRET_LEN} octets attendus");
+            bail!("FACE_UNLOCK_TICKET_SECRET: at least {MIN_SECRET_LEN} bytes expected");
         }
         Ok(Self { key: secret.to_vec(), used: Mutex::new(HashMap::new()) })
     }

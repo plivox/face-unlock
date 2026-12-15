@@ -12,7 +12,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 
 #[cfg(not(any(feature = "tract", feature = "ort")))]
-compile_error!("activer la fonctionnalité `tract` (défaut) ou `ort`");
+compile_error!("enable the `tract` (default) or `ort` feature");
 
 /// Outputs of a model, in ONNX graph order.
 pub struct Outputs(Vec<(String, Vec<f32>)>);
@@ -21,7 +21,7 @@ impl Outputs {
     pub fn get(&self, name: &str) -> Result<&[f32]> {
         match self.0.iter().find(|(n, _)| n == name) {
             Some((_, v)) => Ok(v),
-            None => bail!("sortie {name} absente (sorties : {:?})", self.0.iter().map(|(n, _)| n).collect::<Vec<_>>()),
+            None => bail!("output {name} missing (outputs: {:?})", self.0.iter().map(|(n, _)| n).collect::<Vec<_>>()),
         }
     }
 }
@@ -65,7 +65,7 @@ mod imp {
         pub fn load(_: &Engine, path: &Path, _input: &str, _threads: usize) -> Result<Self> {
             let proto = tract_onnx::onnx()
                 .model_for_path(path)
-                .with_context(|| format!("chargement de {}", path.display()))?;
+                .with_context(|| format!("loading {}", path.display()))?;
             let outputs = proto
                 .output_outlets()?
                 .iter()
@@ -142,7 +142,7 @@ mod imp {
                     .with_inter_threads(1)?
                     .commit_from_file(path)
             }
-            let session = open(&engine.0, path, threads).with_context(|| format!("chargement de {}", path.display()))?;
+            let session = open(&engine.0, path, threads).with_context(|| format!("loading {}", path.display()))?;
             Ok(Self { session, input: input.to_owned() })
         }
 

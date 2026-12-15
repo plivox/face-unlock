@@ -76,7 +76,7 @@ impl std::str::FromStr for LivenessMode {
             "auto" => Ok(Self::Auto),
             "passive" => Ok(Self::Passive),
             "both" => Ok(Self::Both),
-            _ => Err(format!("mode de vivacité inconnu : {s} (challenge, shadow, auto, passive, both)")),
+            _ => Err(format!("unknown liveness mode: {s} (challenge, shadow, auto, passive, both)")),
         }
     }
 }
@@ -736,7 +736,7 @@ impl LiveSession {
         let n = self.before_poses.len() as f32;
         self.baseline_yaw = self.before_poses.iter().map(|p| p.0).sum::<f32>() / n;
         self.baseline_pitch = self.before_poses.iter().map(|p| p.1).sum::<f32>() / n;
-        tracing::info!(yaw = self.baseline_yaw, pitch = self.baseline_pitch, "position de référence");
+        tracing::info!(yaw = self.baseline_yaw, pitch = self.baseline_pitch, "reference position");
         self.last_turn = obs.yaw.map(|y| y - self.baseline_yaw);
         self.last_tilt = obs.pitch.map(|p| p - self.baseline_pitch);
         self.hold_since = None;
@@ -866,7 +866,7 @@ impl LiveSession {
             }
             if sim >= self.cfg.threshold {
                 let pose = self.poses[i].pose;
-                tracing::info!(?pose, amount = format!("{amount:.2}"), sim = format!("{sim:.3}"), "position réussie");
+                tracing::info!(?pose, amount = format!("{amount:.2}"), sim = format!("{sim:.3}"), "position reached");
                 self.pose_embeddings.push(e.clone());
                 self.poses[i].status = PoseStatus::Done;
                 events.push(Event::PoseDone { pose });
@@ -934,7 +934,7 @@ impl LiveSession {
             ?done,
             mismatch = self.mismatch,
             best_sim = sims.join(" "),
-            "cercle terminé"
+            "circle finished"
         );
         if done.len() < self.cfg.enroll_min_poses {
             events.push(self.finish(Event::Rejected(RejectReason::PosesIncomplete)).remove(0));
@@ -952,13 +952,13 @@ impl LiveSession {
         let tracking = !matches!(self.phase, Phase::Framing);
         if obs.faces > 1 {
             self.hint = Some("Une seule personne devant la caméra".into());
-            return Some(if tracking { self.restart("deux visages") } else { Vec::new() });
+            return Some(if tracking { self.restart("two faces") } else { Vec::new() });
         }
         let Some(bbox) = obs.bbox else {
             self.missing += 1;
             self.hint = Some("Placez votre visage dans le cadre".into());
             if tracking && self.missing > self.cfg.max_missing {
-                return Some(self.restart("visage perdu"));
+                return Some(self.restart("face lost"));
             }
             return Some(Vec::new());
         };
@@ -966,15 +966,15 @@ impl LiveSession {
         let overlap = self.last_bbox.map(|last| iou(&last, &bbox));
         self.last_bbox = Some(bbox);
         if tracking && overlap.is_some_and(|o| o < self.cfg.min_iou) {
-            tracing::info!(iou = overlap, "cadre du visage qui saute");
-            return Some(self.restart("cadre qui saute"));
+            tracing::info!(iou = overlap, "face box jumped");
+            return Some(self.restart("box jumped"));
         }
         None
     }
 
     fn restart(&mut self, why: &str) -> Vec<Event> {
         self.restarts += 1;
-        tracing::info!(why, phase = ?self.phase, restarts = self.restarts, "session reprise au début");
+        tracing::info!(why, phase = ?self.phase, restarts = self.restarts, "session restarted from the beginning");
         if self.restarts > self.cfg.max_restarts {
             return self.finish(Event::Rejected(RejectReason::Inconsistent));
         }
@@ -1140,7 +1140,7 @@ mod tests {
         assert_eq!(events[0], Event::Challenge { step: 0, dir: Dir::Left });
         assert_eq!(events[1], Event::StepDone { step: 0 });
         assert!(matches!(&events[2], Event::Accepted { best, .. } if best.person_id == "alice"), "{events:?}");
-        assert!(f.t < 1.2, "environ une seconde d'images suffit : {}", f.t);
+        assert!(f.t < 1.2, "about one second of frames is enough: {}", f.t);
     }
 
     #[test]
@@ -1283,8 +1283,8 @@ mod tests {
         let mut f = Feed::new();
         f.live = Some(0.99);
         let ev = run(&mut s, (0..3).map(|_| f.frame(0.0, Some(ALICE))).collect(), &g);
-        assert!(matches!(&ev[..], [Event::Accepted { .. }]), "aucun défi : {ev:?}");
-        assert!(f.t <= 0.31, "trois images suffisent");
+        assert!(matches!(&ev[..], [Event::Accepted { .. }]), "no challenge: {ev:?}");
+        assert!(f.t <= 0.31, "three frames are enough");
     }
 
     #[test]
@@ -1298,7 +1298,7 @@ mod tests {
             frames.push(f.frame(0.0, Some(ALICE)));
         }
         let ev = run(&mut s, frames, &g);
-        assert!(matches!(&ev[..], [Event::Accepted { .. }]), "médiane 0,95 : pas de geste : {ev:?}");
+        assert!(matches!(&ev[..], [Event::Accepted { .. }]), "median 0.95: no gesture: {ev:?}");
 
         // Two doubtful images out of three: the gesture is requested.
         let mut s = with_liveness(LivenessMode::Auto);
@@ -1395,7 +1395,7 @@ mod tests {
         let mut f = Feed::new();
         f.live = Some(0.99);
         let ev = run(&mut s, happy_path(&mut f, 0.0, ALICE, ALICE), &g);
-        assert_eq!(ev[0], Event::Challenge { step: 0, dir: Dir::Left }, "le geste reste demandé");
+        assert_eq!(ev[0], Event::Challenge { step: 0, dir: Dir::Left }, "the gesture is still asked for");
         assert!(matches!(ev.last(), Some(Event::Accepted { .. })), "{ev:?}");
 
         // The gesture is made (a video?) but the image seems replayed: rejection.
@@ -1431,9 +1431,9 @@ mod tests {
         let mut f = Feed::new();
         f.live = Some(0.1);
         let ev = run(&mut s, happy_path(&mut f, 0.0, ALICE, ALICE), &g);
-        assert_eq!(ev[0], Event::Challenge { step: 0, dir: Dir::Left }, "le geste décide");
+        assert_eq!(ev[0], Event::Challenge { step: 0, dir: Dir::Left }, "the gesture decides");
         assert!(matches!(ev.last(), Some(Event::Accepted { .. })), "{ev:?}");
-        assert_eq!(s.passive_summary(), (Some(0.1), Some(0.1)), "mais le score est mesuré");
+        assert_eq!(s.passive_summary(), (Some(0.1), Some(0.1)), "but the score is measured");
     }
 
     #[test]
@@ -1451,7 +1451,7 @@ mod tests {
         let mut s = identify(1);
         let mut f = Feed::new();
         run(&mut s, vec![f.frame(0.0, Some([0.0, 0.0, 1.0])), f.frame(0.0, Some([0.0, 0.0, 1.0]))], &g);
-        assert_eq!(s.candidate(), None, "un inconnu n'est attribué à personne");
+        assert_eq!(s.candidate(), None, "a stranger is attributed to nobody");
     }
 
     // --- Circle enrolment --------------------------------------------------------
@@ -1550,7 +1550,7 @@ mod tests {
         // Frontal, but the chin is still dropping: two captures (0.3 s apart) do not agree.
         let frames = (0..8).map(|k| f.pose(0.05, PITCH - 0.1 + 0.02 * k as f32, Some(ALICE))).collect();
         run(&mut s, frames, &g);
-        assert_eq!(s.phase, Phase::Before, "référence pas encore prise");
+        assert_eq!(s.phase, Phase::Before, "reference not taken yet");
         run(&mut s, (0..8).map(|_| f.pose(0.05, PITCH, Some(ALICE))).collect(), &g);
         assert_eq!(s.phase, Phase::Poses);
         assert!((s.baseline_pitch - PITCH).abs() < 1e-6, "{}", s.baseline_pitch);

@@ -37,7 +37,7 @@ fn matches_python_service() {
             let img = image::open(data.join(format!("{name}.png"))).unwrap().to_rgb8();
             let r = analyzer.analyze_with(&img, Pick::Largest, EmbedWhen::Always, true).unwrap();
             let ctx = format!("{model} / {name}");
-            assert_eq!(r.faces_count as u64, case["faces_count"].as_u64().unwrap(), "{ctx} : nombre de visages");
+            assert_eq!(r.faces_count as u64, case["faces_count"].as_u64().unwrap(), "{ctx}: face count");
             let Some(face) = r.face else { continue };
 
             // Detection on a downscaled image uses a different filter from OpenCV (INTER_AREA):
@@ -60,18 +60,18 @@ fn matches_python_service() {
 
             // Passive liveness: same score, up to resize rounding (OpenCV computes
             // in fixed point). The downscaled capture does not crop to the exact same pixel.
-            let live = r.liveness.expect("modèles de vivacité présents");
+            let live = r.liveness.expect("liveness models present");
             let want_live = f(&case["liveness"]);
-            println!("{ctx:<32} cosinus Rust/Python {cos:.6}  vivacité {live:.4} / {want_live:.4}");
+            println!("{ctx:<32} Rust/Python cosine {cos:.6}  liveness {live:.4} / {want_live:.4}");
             assert!(cos > min_cos, "{ctx} : cosinus {cos}");
-            assert!((live - want_live).abs() < if resized { 0.05 } else { 0.02 }, "{ctx} : vivacité {live} ≠ {want_live}");
+            assert!((live - want_live).abs() < if resized { 0.05 } else { 0.02 }, "{ctx}: liveness {live} ≠ {want_live}");
 
             let q = r.quality.unwrap();
             let wq = &case["quality"];
-            assert_eq!(q.ok, wq["ok"].as_bool().unwrap(), "{ctx} : qualité {q:?} ≠ {wq}");
+            assert_eq!(q.ok, wq["ok"].as_bool().unwrap(), "{ctx}: quality {q:?} ≠ {wq}");
             assert!((q.yaw - f(&wq["yaw"])).abs() < 0.01, "{ctx} : lacet");
-            assert!((q.brightness as f32 - f(&wq["brightness"])).abs() < 1.5, "{ctx} : luminosité");
-            assert!((q.sharpness as f32 / f(&wq["sharpness"]) - 1.0).abs() < 0.1, "{ctx} : netteté");
+            assert!((q.brightness as f32 - f(&wq["brightness"])).abs() < 1.5, "{ctx}: brightness");
+            assert!((q.sharpness as f32 / f(&wq["sharpness"]) - 1.0).abs() < 0.1, "{ctx}: sharpness");
         }
     }
 }

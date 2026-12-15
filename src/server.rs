@@ -73,7 +73,7 @@ use crate::{
     tickets::{self, Ticket, TicketMode, Tickets},
 };
 
-const NOT_BUILT: &str = "<!doctype html><meta charset=utf-8><title>face-rs</title><p>L'application de démonstration n'est pas compilée. Dans <code>web/</code> : <code>bun install &amp;&amp; bun run build</code>, puis rechargez.";
+const NOT_BUILT: &str = "<!doctype html><meta charset=utf-8><title>face-rs</title><p>The demo app is not built. In <code>web/</code>: <code>bun install &amp;&amp; bun run build</code>, then reload.";
 
 pub const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
 pub const MAX_FRAME_BYTES: usize = 2 * 1024 * 1024;
@@ -142,7 +142,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             // The application's routes fall back to index.html.
             r = r.nest_service("/demo", ServeDir::new(&state.web_dir).fallback(ServeFile::new(index)));
         } else {
-            tracing::warn!("{} absent : lancez `bun install && bun run build` dans web/", index.display());
+            tracing::warn!("{} missing: run `bun install && bun run build` in web/", index.display());
             r = r.route("/demo", get(|| async { Html(NOT_BUILT) })).route("/demo/{*rest}", get(|| async { Html(NOT_BUILT) }));
         }
     }
@@ -281,7 +281,7 @@ pub fn decode(bytes: &[u8]) -> Result<RgbImage> {
     limits.max_image_height = Some(MAX_SIDE);
     limits.max_alloc = Some(256 * 1024 * 1024);
     reader.limits(limits);
-    Ok(reader.decode().context("image illisible")?.to_rgb8())
+    Ok(reader.decode().context("unreadable image")?.to_rgb8())
 }
 
 fn round(v: f64, digits: i32) -> f64 {
@@ -438,7 +438,7 @@ async fn admin_patch_settings(State(app): State<Arc<AppState>>, headers: HeaderM
     };
     match app.live.apply(&patch) {
         Ok(()) => {
-            tracing::info!(target: "face::security", settings = %app.live.report()["settings"], "réglages changés par un administrateur");
+            tracing::info!(target: "face::security", settings = %app.live.report()["settings"], "settings changed by an administrator");
             Json(app.live.report()).into_response()
         }
         Err(SettingError::Invalid(field)) => {
@@ -446,7 +446,7 @@ async fn admin_patch_settings(State(app): State<Arc<AppState>>, headers: HeaderM
         }
         Err(SettingError::PassiveUnavailable) => error(StatusCode::CONFLICT, "passive_liveness_unavailable"),
         Err(SettingError::Storage(e)) => {
-            tracing::error!(error = %e, "réglages non enregistrés");
+            tracing::error!(error = %e, "settings not saved");
             error(StatusCode::INTERNAL_SERVER_ERROR, "settings_not_saved")
         }
     }
@@ -458,10 +458,10 @@ async fn admin_reset_settings(State(app): State<Arc<AppState>>, headers: HeaderM
         return r;
     }
     if let Err(e) = app.live.reset() {
-        tracing::error!(error = %format!("{e:#}"), "réglages non remis à zéro");
+        tracing::error!(error = %format!("{e:#}"), "settings not reset");
         return error(StatusCode::INTERNAL_SERVER_ERROR, "settings_not_saved");
     }
-    tracing::info!(target: "face::security", "réglages de démarrage rétablis par un administrateur");
+    tracing::info!(target: "face::security", "startup settings restored by an administrator");
     Json(app.live.report()).into_response()
 }
 
@@ -508,7 +508,7 @@ async fn admin_clear_site(State(app): State<Arc<AppState>>, headers: HeaderMap, 
     app.gallery.clear(&q.site);
     let devices = app.trust.clear_site(&q.site);
     app.metrics.security("admin_site_cleared");
-    tracing::warn!(target: "face::security", site = %q.site, people, devices, "site vidé par un administrateur");
+    tracing::warn!(target: "face::security", site = %q.site, people, devices, "site emptied by an administrator");
     Json(json!({ "deleted_people": people, "deleted_devices": devices })).into_response()
 }
 
@@ -526,7 +526,7 @@ async fn admin_delete_person(
     let deleted = match app.gallery.remove(&q.site, &person_id) {
         Ok(d) => d,
         Err(e) => {
-            tracing::error!(site = %q.site, person = %person_id, "suppression impossible : {e:#}");
+            tracing::error!(site = %q.site, person = %person_id, "delete failed: {e:#}");
             return error(StatusCode::INTERNAL_SERVER_ERROR, "storage_failed");
         }
     };
@@ -536,7 +536,7 @@ async fn admin_delete_person(
     let devices = app.trust.revoke_person(&q.site, &person_id);
     app.metrics.security("admin_person_deleted");
     tracing::warn!(target: "face::security", site = %q.site, person = %person_id, devices,
-                   "personne supprimée par un administrateur");
+                   "person removed by an administrator");
     Json(json!({ "deleted": true, "deleted_devices": devices })).into_response()
 }
 
@@ -552,7 +552,7 @@ async fn admin_forget_recent(
     }
     let removed = app.gallery.forget_recent(&q.site, &person_id);
     tracing::info!(target: "face::security", site = %q.site, person = %person_id, removed,
-                   "empreintes récentes effacées par un administrateur");
+                   "recent templates cleared by an administrator");
     Json(json!({ "removed": removed })).into_response()
 }
 
@@ -570,7 +570,7 @@ async fn admin_revoke_device(
     if revoked {
         app.metrics.security("trust_revoked");
         tracing::warn!(target: "face::security", site = %q.site, person = %person_id, device = %key_id,
-                       "confiance retirée par un administrateur");
+                       "trust revoked by an administrator");
     }
     Json(json!({ "revoked": revoked })).into_response()
 }
@@ -618,7 +618,7 @@ async fn admin_issue_ticket(State(app): State<Arc<AppState>>, headers: HeaderMap
         return (StatusCode::BAD_REQUEST, Json(json!({ "detail": "invalid_ticket_request", "field": field }))).into_response();
     }
     tracing::info!(target: "face::security", ticket = %ticket.jti, mode = ticket.mode.as_str(), site = %ticket.site,
-                   person = ?ticket.person_id, "ticket émis");
+                   person = ?ticket.person_id, "ticket issued");
     let token = tickets.issue(&ticket);
     (StatusCode::CREATED, Json(json!({ "ticket": token, "jti": ticket.jti, "exp": ticket.exp }))).into_response()
 }
@@ -670,13 +670,18 @@ struct DeviceProof {
 async fn live(State(app): State<Arc<AppState>>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
     if !origin_allowed(&app, &headers) {
         let origin = headers.get(ORIGIN).and_then(|v| v.to_str().ok()).unwrap_or_default();
-        tracing::warn!(target: "face::security", origin, "connexion refusée : origine non autorisée");
+        tracing::warn!(target: "face::security", origin, "connection refused: origin not allowed");
         return error(StatusCode::FORBIDDEN, "origin_not_allowed");
     }
-    ws.max_message_size(MAX_FRAME_BYTES).on_upgrade(move |socket| async move {
-        if let Err(e) = live_session(socket, app).await {
-            tracing::debug!("session terminée : {e:#}");
+    ws.max_message_size(MAX_FRAME_BYTES).on_upgrade(move |mut socket| async move {
+        if let Err(e) = live_session(&mut socket, app).await {
+            tracing::debug!("session ended: {e:#}");
         }
+        // Close cleanly: a frame the client sent before reading the result
+        // must not turn the end of the session into a connection reset.
+        let _ = socket.send(Message::Close(None)).await;
+        let drain = async { while let Some(Ok(m)) = socket.recv().await { if matches!(m, Message::Close(_)) { break; } } };
+        let _ = tokio::time::timeout(Duration::from_secs(1), drain).await;
     })
 }
 
@@ -744,7 +749,7 @@ impl SessionLog {
             frames: 0, with_face: 0, quality_ok: 0, issues: Default::default(), yaw: None, pitch: None,
             passive: None, liveness: String::new(),
             code: "interrupted".into(),
-            outcome: "interrompue (client parti ou erreur)".into(),
+            outcome: "interrupted (client left or error)".into(),
             captured: false, candidate: None, accepted: None, passive_front: None, passive_turn: None,
             challenge: Vec::new(), steps_done: 0, update: None,
             device_key: None, passive_first: false, spot_check: false, trust: None,
@@ -785,7 +790,7 @@ impl SessionLog {
 
     fn rejected(&mut self, reason: RejectReason) {
         self.code = reason_code(reason);
-        self.outcome = format!("refusé : {reason:?}");
+        self.outcome = format!("rejected: {reason:?}");
     }
 
     /// A failure that counts towards the attempt limit.
@@ -839,8 +844,8 @@ impl Drop for SessionLog {
             challenge = ?self.challenge, steps_done = self.steps_done,
             update = %self.update.as_ref().map_or("-".into(), |u| format!("{u:?}")),
             device_key = ?self.device_key, passive_first = self.passive_first, spot_check = self.spot_check,
-            trust = %self.trust.as_ref().map_or("-".into(), |t| format!("{:?} → {:?} ({} réussites, {} jours)", t.before, t.level, t.successes, t.days)),
-            "session terminée : {}", self.outcome
+            trust = %self.trust.as_ref().map_or("-".into(), |t| format!("{:?} → {:?} ({} successes, {} days)", t.before, t.level, t.successes, t.days)),
+            "session ended: {}", self.outcome
         );
         let app = self.app.clone();
         app.metrics.session(&SessionEnd {
@@ -851,7 +856,7 @@ impl Drop for SessionLog {
             app.metrics.security("spoof_suspected");
             tracing::warn!(target: "face::security", session = %self.id, site = %self.site, device = %self.device,
                            candidate = ?self.candidate, passive_front = %fmt3(self.passive_front),
-                           passive_turn = %fmt3(self.passive_turn), "image suspecte (photo ou écran)");
+                           passive_turn = %fmt3(self.passive_turn), "suspicious image (photo or screen)");
         }
         if let Some(person) = &self.accepted {
             app.limiter.success(&self.site, &self.device, person);
@@ -866,13 +871,13 @@ impl Drop for SessionLog {
                     let n = app.trust.revoke_person(&self.site, p);
                     if n > 0 {
                         tracing::warn!(target: "face::security", site = %self.site, person = %p, devices = n,
-                                       "confiance retirée : personne bloquée");
+                                       "trust revoked: person locked");
                     }
                 }
                 app.metrics.security(kind);
                 tracing::warn!(target: "face::security", session = %self.id, site = %self.site, device = %self.device,
                                blocked = %who, window_s = app.limiter.cfg.window_s,
-                               "trop d'échecs : {kind}");
+                               "too many failures: {kind}");
             }
         }
     }
@@ -892,7 +897,7 @@ impl SessionLog {
         if n > 0 {
             app.metrics.security("trust_revoked");
             tracing::warn!(target: "face::security", session = %self.id, site = %self.site, device = %key,
-                           candidate = ?self.candidate, reason = %self.code, revoked = n, "confiance retirée après un échec");
+                           candidate = ?self.candidate, reason = %self.code, revoked = n, "trust revoked after a failure");
         }
     }
 }
@@ -903,17 +908,17 @@ fn too_many_attempts(lang: Lang, retry_after_s: u64) -> Value {
     json!({ "type": "result", "status": "rejected", "reason": reason, "text": localize(lang, reason.text()), "retry_after_s": retry_after_s })
 }
 
-async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
+async fn live_session(socket: &mut WebSocket, app: Arc<AppState>) -> Result<()> {
     // 1. The device introduces itself.
-    let first = tokio::time::timeout(Duration::from_secs(5), socket.recv()).await.context("pas de hello")?;
+    let first = tokio::time::timeout(Duration::from_secs(5), socket.recv()).await.context("no hello")?;
     let hello: Hello = match first {
-        Some(Ok(Message::Text(t))) => serde_json::from_str(&t).context("hello invalide")?,
-        _ => anyhow::bail!("hello attendu"),
+        Some(Ok(Message::Text(t))) => serde_json::from_str(&t).context("invalid hello")?,
+        _ => anyhow::bail!("hello expected"),
     };
     let reject = |detail: &'static str| json!({ "type": "error", "detail": detail });
     let lang = Lang::parse(hello.lang.as_deref());
     if hello.r#type != "hello" {
-        return send(&mut socket, reject("hello_expected")).await;
+        return send(socket, reject("hello_expected")).await;
     }
     // Ticket: what the calling application allowed for this session, used once.
     let ticket: Option<Ticket> = match (&app.tickets, &hello.ticket) {
@@ -922,14 +927,14 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
             Err(e) => {
                 app.metrics.security(e.metric());
                 tracing::warn!(target: "face::security", site = ?hello.site, device = ?hello.device,
-                               reason = e.metric(), "ticket refusé");
-                return send(&mut socket, reject(e.code())).await;
+                               reason = e.metric(), "ticket refused");
+                return send(socket, reject(e.code())).await;
             }
         },
-        (None, Some(_)) => return send(&mut socket, reject("tickets_not_enabled")).await,
+        (None, Some(_)) => return send(socket, reject("tickets_not_enabled")).await,
         (Some(_), None) if !app.demo => {
             app.metrics.security("ticket_missing");
-            return send(&mut socket, reject("ticket_required")).await;
+            return send(socket, reject("ticket_required")).await;
         }
         _ => None,
     };
@@ -938,7 +943,7 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
         && let Some(expected) = &app.device_token
         && !hello.device_token.as_deref().is_some_and(|t| constant_time_eq(t, expected))
     {
-        return send(&mut socket, reject("invalid_device_token")).await;
+        return send(socket, reject("invalid_device_token")).await;
     }
     // Enrolment: with a ticket, in demo, or with the admin token.
     let admin = match (&app.admin_token, &hello.admin_token) {
@@ -958,8 +963,8 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
             {
                 app.metrics.security("ticket_mismatch");
                 tracing::warn!(target: "face::security", ticket = %t.jti, site = %t.site,
-                               "hello différent du ticket");
-                return send(&mut socket, reject("ticket_mismatch")).await;
+                               "hello differs from the ticket");
+                return send(socket, reject("ticket_mismatch")).await;
             }
             let mode = match t.mode {
                 TicketMode::Identify => Mode::Identify,
@@ -969,19 +974,19 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
         }
         None => {
             let Some(site) = hello.site.clone().filter(|s| !s.trim().is_empty()) else {
-                return send(&mut socket, reject("site_required")).await;
+                return send(socket, reject("site_required")).await;
             };
             let mode = match (hello.mode.as_deref().unwrap_or("identify"), hello.name.clone()) {
                 ("identify", _) => Mode::Identify,
                 ("enroll", Some(name)) if (app.demo || admin) && !name.trim().is_empty() => {
                     Mode::Enroll { name: name.trim().to_owned() }
                 }
-                ("enroll", _) => return send(&mut socket, reject("enroll_not_allowed")).await,
-                _ => return send(&mut socket, reject("unknown_mode")).await,
+                ("enroll", _) => return send(socket, reject("enroll_not_allowed")).await,
+                _ => return send(socket, reject("unknown_mode")).await,
             };
             let person_id = hello.person_id.clone().filter(|_| matches!(mode, Mode::Enroll { .. }));
             if person_id.as_deref().is_some_and(|id| !crate::gallery::valid_id(id)) {
-                return send(&mut socket, reject("invalid_person_id")).await;
+                return send(socket, reject("invalid_person_id")).await;
             }
             (mode, site, person_id)
         }
@@ -994,37 +999,37 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
     let mut cfg = live.clone();
     if let Some(requested) = &hello.liveness {
         if !app.demo {
-            return send(&mut socket, reject("liveness_override_not_allowed")).await;
+            return send(socket, reject("liveness_override_not_allowed")).await;
         }
         match requested.parse() {
             Ok(m) => cfg.liveness = m,
-            Err(_) => return send(&mut socket, reject("unknown_liveness_mode")).await,
+            Err(_) => return send(socket, reject("unknown_liveness_mode")).await,
         }
     }
     if cfg.liveness.uses_passive() && !app.pool.has_liveness {
-        return send(&mut socket, reject("passive_liveness_unavailable")).await;
+        return send(socket, reject("passive_liveness_unavailable")).await;
     }
     // Device proof: sign a random number with the non-exportable key.
     let device_key = match &hello.device_key {
         None => None,
         Some(public_key) => {
             let nonce = random_hex(16);
-            send(&mut socket, json!({ "type": "device_challenge", "nonce": nonce })).await?;
+            send(socket, json!({ "type": "device_challenge", "nonce": nonce })).await?;
             let proof = match tokio::time::timeout(Duration::from_secs(5), socket.recv()).await {
                 Ok(Some(Ok(Message::Text(t)))) => serde_json::from_str::<DeviceProof>(&t).ok(),
                 _ => None,
             };
             let verified = proof
                 .filter(|p| p.r#type == "device_proof")
-                .ok_or_else(|| anyhow::anyhow!("preuve absente"))
+                .ok_or_else(|| anyhow::anyhow!("proof missing"))
                 .and_then(|p| device::verify(public_key, &device::message(&site, &nonce), &p.signature));
             match verified {
                 Ok(key_id) => Some(key_id),
                 Err(e) => {
                     app.metrics.security("device_proof_invalid");
                     tracing::warn!(target: "face::security", site = %site, device = ?hello.device,
-                                   "preuve d'appareil refusée : {e:#}");
-                    return send(&mut socket, reject("invalid_device_proof")).await;
+                                   "device proof refused: {e:#}");
+                    return send(socket, reject("invalid_device_proof")).await;
                 }
             }
         }
@@ -1036,8 +1041,8 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
     {
         app.metrics.security("blocked_device_attempt");
         tracing::warn!(target: "face::security", site = %site, device = %device, retry_after_s = secs,
-                       "essai depuis un appareil bloqué");
-        return send(&mut socket, too_many_attempts(lang, secs)).await;
+                       "attempt from a locked device");
+        return send(socket, too_many_attempts(lang, secs)).await;
     }
     let session_id = random_hex(8);
     let liveness_mode = cfg.liveness;
@@ -1059,8 +1064,8 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
     }
     log.liveness = serde_json::to_value(liveness_mode)?.as_str().unwrap_or_default().to_owned();
     tracing::info!(session = %session_id, mode = mode_name, site = %site, device = %device, ticket = ?ticket_id,
-                   liveness = ?liveness_mode, "session ouverte");
-    send(&mut socket, json!({
+                   liveness = ?liveness_mode, "session opened");
+    send(socket, json!({
         "type": "ready", "session_id": session_id, "mode": mode_name, "site": site,
         "model_id": app.pool.model_id, "threshold": round(live.threshold as f64, 3),
         "timeout_s": live.timeout_for(&mode),
@@ -1103,14 +1108,14 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
         let r = match analysis {
             Ok(Ok(r)) => r,
             Ok(Err(_)) => {
-                send(&mut socket, json!({ "type": "frame", "error": "invalid_image" })).await?;
+                send(socket, json!({ "type": "frame", "error": "invalid_image" })).await?;
                 continue;
             }
             Err(PoolError::Busy) => {
-                send(&mut socket, json!({ "type": "frame", "busy": true })).await?;
+                send(socket, json!({ "type": "frame", "busy": true })).await?;
                 continue;
             }
-            Err(PoolError::Gone) => anyhow::bail!("travailleur arrêté"),
+            Err(PoolError::Gone) => anyhow::bail!("worker stopped"),
         };
 
         let obs = Observation {
@@ -1135,17 +1140,17 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
         {
             app.metrics.security("blocked_person_attempt");
             tracing::warn!(target: "face::security", session = %session_id, site = %site, device = %device,
-                           person = %person, retry_after_s = secs, "essai sur une personne bloquée");
+                           person = %person, retry_after_s = secs, "attempt on a locked person");
             log.rejected(RejectReason::TooManyAttempts);
             drop(log); // counted before the client sees the result
-            return send(&mut socket, too_many_attempts(lang, secs)).await;
+            return send(socket, too_many_attempts(lang, secs)).await;
         }
 
         let face = r.face.map(|f| json!({
             "box": { "x": f.bbox[0], "y": f.bbox[1], "w": f.bbox[2], "h": f.bbox[3] },
             "landmarks": f.landmarks,
         }));
-        send(&mut socket, json!({
+        send(socket, json!({
             "type": "frame",
             "phase": session.phase,
             "faces": r.faces_count,
@@ -1164,17 +1169,17 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
             match ev {
                 Event::Challenge { step, dir } => {
                     log.challenge.push(dir);
-                    send(&mut socket, json!({ "type": "challenge", "step": step, "dir": dir, "text": localize(lang, dir.text()) })).await?;
+                    send(socket, json!({ "type": "challenge", "step": step, "dir": dir, "text": localize(lang, dir.text()) })).await?;
                 }
                 Event::StepDone { step } => {
                     log.steps_done += 1;
-                    send(&mut socket, json!({ "type": "step_done", "step": step })).await?;
+                    send(socket, json!({ "type": "step_done", "step": step })).await?;
                 }
                 Event::PoseDone { pose } => {
-                    send(&mut socket, json!({ "type": "pose_done", "pose": pose })).await?;
+                    send(socket, json!({ "type": "pose_done", "pose": pose })).await?;
                 }
                 Event::PoseSkipped { pose } => {
-                    send(&mut socket, json!({ "type": "pose_skipped", "pose": pose })).await?;
+                    send(socket, json!({ "type": "pose_skipped", "pose": pose })).await?;
                 }
                 Event::Accepted { best, second_score, before_score, after_score, embedding } => {
                     let update = update_templates(&app, &site, &best, second_score, log.steps_done > 0, &embedding);
@@ -1182,7 +1187,7 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
                         app.metrics.security("template_added");
                         tracing::info!(target: "face::security", session = %session_id, site = %site, device = %device,
                                        person = %best.person_id, recent, replaced, anchor = format!("{anchor:.3}"),
-                                       "empreinte récente ajoutée");
+                                       "recent template added");
                     }
                     log.update = Some(update.clone());
                     let head_turn = log.steps_done > 0;
@@ -1194,7 +1199,7 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
                         && t.level != t.before
                     {
                         tracing::info!(target: "face::security", session = %session_id, site = %site, device = %t.key_id,
-                                       person = %best.person_id, before = ?t.before, level = ?t.level, "niveau de confiance");
+                                       person = %best.person_id, before = ?t.before, level = ?t.level, "trust level");
                         if t.level == Level::Trusted {
                             app.metrics.security("device_trusted");
                         }
@@ -1218,9 +1223,9 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
                     }
                     log.code = "accepted".into();
                     log.accepted = Some(best.person_id.clone());
-                    log.outcome = format!("reconnu {} (score {:.3}, 2e {:?})", best.person_id, best.score, second_score);
+                    log.outcome = format!("recognised {} (score {:.3}, 2nd {:?})", best.person_id, best.score, second_score);
                     drop(log); // counted before the client sees the result
-                    send(&mut socket, json!({
+                    send(socket, json!({
                         "type": "result", "status": "accepted",
                         "person": { "id": best.person_id, "name": best.name },
                         "score": best.score, "second_score": second_score,
@@ -1235,7 +1240,7 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
                 Event::Rejected(reason) => {
                     log.rejected(reason);
                     drop(log);
-                    send(&mut socket, json!({
+                    send(socket, json!({
                         "type": "result", "status": "rejected", "reason": reason, "text": localize(lang, reason.text()),
                     }))
                     .await?;
@@ -1247,11 +1252,11 @@ async fn live_session(mut socket: WebSocket, app: Arc<AppState>) -> Result<()> {
                     let id = app.gallery.enroll(&site, person_id.as_deref(), name, &app.pool.model_id, embeddings)?;
                     app.metrics.security("person_enrolled");
                     tracing::info!(target: "face::security", session = %session_id, site = %site, person = %id,
-                                   by = enrolled_by, ticket = ?ticket_id, templates = n, "personne enrôlée");
+                                   by = enrolled_by, ticket = ?ticket_id, templates = n, "person enrolled");
                     log.code = "enrolled".into();
-                    log.outcome = format!("enrôlé {id} ({n} empreintes, poses {poses:?})");
+                    log.outcome = format!("enrolled {id} ({n} templates, poses {poses:?})");
                     drop(log);
-                    send(&mut socket, json!({
+                    send(socket, json!({
                         "type": "result", "status": "enrolled",
                         "person": { "id": id, "name": name }, "templates": n, "poses": poses,
                     }))

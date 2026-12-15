@@ -73,7 +73,7 @@ pub struct Pin {
 impl Catalog {
     /// The catalogue compiled into the service: changing a pin is a reviewed change.
     pub fn builtin() -> Catalog {
-        serde_json::from_str(include_str!("../models/catalog.json")).expect("models/catalog.json illisible")
+        serde_json::from_str(include_str!("../models/catalog.json")).expect("unreadable models/catalog.json")
     }
 
     pub fn find(&self, file: &str) -> Option<&CatalogModel> {
@@ -186,12 +186,12 @@ impl Registry {
                 .get(WWW_AUTHENTICATE)
                 .and_then(|v| v.to_str().ok())
                 .and_then(parse_challenge)
-                .ok_or_else(|| anyhow!("le registre demande une authentification inconnue"))?;
+                .ok_or_else(|| anyhow!("the registry asks for an unknown authentication"))?;
             *token = Some(self.token(&challenge).await?);
             resp = send(token).await?;
         }
         let status = resp.status();
-        ensure!(status.is_success(), "{path} : réponse {status} du registre");
+        ensure!(status.is_success(), "{path}: registry answered {status}");
         Ok(resp)
     }
 
@@ -202,39 +202,39 @@ impl Registry {
         );
         // The personal token is only sent to the registry itself.
         if let Some(c) = &self.credentials {
-            ensure!(realm.starts_with(&format!("{}/", self.base)), "jeton du registre demandé ailleurs : {realm}");
+            ensure!(realm.starts_with(&format!("{}/", self.base)), "registry token requested elsewhere: {realm}");
             req = req.basic_auth("face-rs", Some(c));
         }
         let resp = req.send().await?;
-        ensure!(resp.status().is_success(), "jeton du registre refusé : {}", resp.status());
+        ensure!(resp.status().is_success(), "registry token refused: {}", resp.status());
         let body: Value = resp.json().await?;
         body.get("token")
             .or_else(|| body.get("access_token"))
             .and_then(Value::as_str)
             .map(str::to_owned)
-            .ok_or_else(|| anyhow!("réponse du registre sans jeton"))
+            .ok_or_else(|| anyhow!("registry answer without a token"))
     }
 
     /// The pinned manifest, verified, and the ONNX layer it declares for `file`.
     async fn layer(&self, repo: &str, digest: &str, file: &str, token: &mut Option<String>) -> Result<Descriptor> {
         let resp = self.get(&format!("/v2/{repo}/manifests/{digest}"), Some(MANIFEST_TYPE), token).await?;
         let bytes = resp.bytes().await?;
-        ensure!(bytes.len() <= MAX_MANIFEST_BYTES, "manifeste trop grand");
-        ensure!(sha256_digest(&bytes) == digest, "le manifeste reçu n'a pas l'empreinte épinglée");
-        let m: Manifest = serde_json::from_slice(&bytes).context("manifeste illisible")?;
+        ensure!(bytes.len() <= MAX_MANIFEST_BYTES, "manifest too large");
+        ensure!(sha256_digest(&bytes) == digest, "the received manifest does not have the pinned digest");
+        let m: Manifest = serde_json::from_slice(&bytes).context("unreadable manifest")?;
         let kind = m.artifact_type.as_deref().unwrap_or(&m.config.media_type);
-        ensure!(kind == ARTIFACT_TYPE, "artefact d'un autre type : {kind}");
-        let [layer] = m.layers.as_slice() else { bail!("{} couches au lieu d'une", m.layers.len()) };
-        ensure!(layer.media_type == LAYER_TYPE, "couche d'un autre type : {}", layer.media_type);
-        ensure!(layer.annotations.get(TITLE).map(String::as_str) == Some(file), "la couche ne porte pas le nom {file}");
-        ensure!(valid_digest(&layer.digest), "empreinte de couche invalide");
-        ensure!(layer.size <= MAX_MODEL_BYTES, "couche trop grande : {} octets", layer.size);
+        ensure!(kind == ARTIFACT_TYPE, "artifact of another type: {kind}");
+        let [layer] = m.layers.as_slice() else { bail!("{} layers instead of one", m.layers.len()) };
+        ensure!(layer.media_type == LAYER_TYPE, "layer of another type: {}", layer.media_type);
+        ensure!(layer.annotations.get(TITLE).map(String::as_str) == Some(file), "the layer is not named {file}");
+        ensure!(valid_digest(&layer.digest), "invalid layer digest");
+        ensure!(layer.size <= MAX_MODEL_BYTES, "layer too large: {} bytes", layer.size);
         Ok(layer.clone())
     }
 
     /// Downloads the pinned file into `dest` (written alongside, then renamed).
     pub async fn fetch(&self, repo: &str, digest: &str, dest: &Path, progress: &Progress) -> Result<()> {
-        let file = dest.file_name().and_then(|f| f.to_str()).context("nom de fichier")?;
+        let file = dest.file_name().and_then(|f| f.to_str()).context("file name")?;
         let mut token = None;
         let layer = self.layer(repo, digest, file, &mut token).await?;
         progress.total.store(layer.size, Ordering::Relaxed);
@@ -246,13 +246,13 @@ impl Registry {
             let mut received = 0u64;
             while let Some(chunk) = resp.chunk().await? {
                 received += chunk.len() as u64;
-                ensure!(received <= layer.size, "le registre envoie plus que la taille annoncée");
+                ensure!(received <= layer.size, "the registry sends more than the announced size");
                 hash.update(&chunk);
                 out.write_all(&chunk).await?;
                 progress.received.store(received, Ordering::Relaxed);
             }
-            ensure!(received == layer.size, "fichier incomplet : {received} octets sur {}", layer.size);
-            ensure!(format!("sha256:{:x}", hash.finalize()) == layer.digest, "le fichier reçu n'a pas l'empreinte annoncée");
+            ensure!(received == layer.size, "incomplete file: {received} bytes of {}", layer.size);
+            ensure!(format!("sha256:{:x}", hash.finalize()) == layer.digest, "the received file does not have the announced digest");
             out.sync_all().await?;
             drop(out);
             tokio::fs::rename(&part, dest).await?;
@@ -323,16 +323,16 @@ impl ModelStore {
         }
         let repo = self.catalog.repository(model);
         let (store, file) = (self.clone(), file.to_owned());
-        tracing::info!(file, reference = %format!("{}/{repo}@{}", store.registry.host(), pin.digest), version = pin.version, "téléchargement d'un modèle");
+        tracing::info!(file, reference = %format!("{}/{repo}@{}", store.registry.host(), pin.digest), version = pin.version, "downloading a model");
         tokio::spawn(async move {
             let result = store.registry.fetch(&repo, &pin.digest, &store.dir.join(&file), &progress).await;
             let state = match result {
                 Ok(()) => {
-                    tracing::info!(file, bytes = progress.received.load(Ordering::Relaxed), "modèle téléchargé");
+                    tracing::info!(file, bytes = progress.received.load(Ordering::Relaxed), "model downloaded");
                     JobState::Done
                 }
                 Err(e) => {
-                    tracing::warn!(file, error = %format!("{e:#}"), "téléchargement du modèle échoué");
+                    tracing::warn!(file, error = %format!("{e:#}"), "model download failed");
                     JobState::Failed(format!("{e:#}"))
                 }
             };

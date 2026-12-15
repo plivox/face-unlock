@@ -33,8 +33,8 @@ impl Signer {
     pub fn from_env() -> Result<(Self, bool)> {
         match std::env::var("FACE_UNLOCK_SIGNING_KEY") {
             Ok(v) => {
-                let bytes = URL_SAFE_NO_PAD.decode(v.trim()).context("FACE_UNLOCK_SIGNING_KEY : base64url attendu")?;
-                let seed: [u8; 32] = bytes.try_into().map_err(|_| anyhow::anyhow!("FACE_UNLOCK_SIGNING_KEY : 32 octets attendus"))?;
+                let bytes = URL_SAFE_NO_PAD.decode(v.trim()).context("FACE_UNLOCK_SIGNING_KEY: base64url expected")?;
+                let seed: [u8; 32] = bytes.try_into().map_err(|_| anyhow::anyhow!("FACE_UNLOCK_SIGNING_KEY: 32 bytes expected"))?;
                 Ok((Self::from_seed(seed), true))
             }
             Err(_) => {
@@ -62,9 +62,9 @@ pub fn verify(token: &str, public_key: &str) -> Result<Value> {
     let (signed, sig) = token.rsplit_once('.').context("format")?;
     let (prefix, payload) = signed.split_once('.').context("format")?;
     if prefix != PREFIX {
-        bail!("préfixe inconnu");
+        bail!("unknown prefix");
     }
-    let pk: [u8; 32] = URL_SAFE_NO_PAD.decode(public_key)?.try_into().map_err(|_| anyhow::anyhow!("clé"))?;
+    let pk: [u8; 32] = URL_SAFE_NO_PAD.decode(public_key)?.try_into().map_err(|_| anyhow::anyhow!("key length"))?;
     let sig: [u8; 64] = URL_SAFE_NO_PAD.decode(sig)?.try_into().map_err(|_| anyhow::anyhow!("signature"))?;
     VerifyingKey::from_bytes(&pk)?.verify(signed.as_bytes(), &Signature::from_bytes(&sig))?;
     Ok(serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload)?)?)

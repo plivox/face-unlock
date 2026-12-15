@@ -72,7 +72,7 @@ use tracing_subscriber::EnvFilter;
 
 fn env_or<T: std::str::FromStr>(key: &str, default: T) -> Result<T> {
     match std::env::var(key) {
-        Ok(v) => v.parse().map_err(|_| anyhow::anyhow!("{key} : valeur invalide « {v} »")),
+        Ok(v) => v.parse().map_err(|_| anyhow::anyhow!("{key}: invalid value {v:?}")),
         Err(_) => Ok(default),
     }
 }
@@ -88,12 +88,12 @@ async fn main() -> Result<()> {
     let name: String = env_or("FACE_UNLOCK_RECOGNIZER", "sface_2021dec".to_string())?;
     let Some(spec) = recognizer_spec(&name) else {
         let known: Vec<_> = RECOGNIZERS.iter().map(|s| s.name).collect();
-        bail!("FACE_UNLOCK_RECOGNIZER inconnu : {name} (connus : {known:?})");
+        bail!("unknown FACE_UNLOCK_RECOGNIZER: {name} (known: {known:?})");
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("pull-models") => return pull_models(&models_dir, spec.file, &args[1..]).await,
-        Some(other) => bail!("commande inconnue : {other} (seule commande : pull-models)"),
+        Some(other) => bail!("unknown command: {other} (the only command is pull-models)"),
         None => {}
     }
     // In a container (no shell to run `pull-models`), fetch the missing models before loading them.
@@ -123,43 +123,43 @@ async fn main() -> Result<()> {
     let device_token = std::env::var("FACE_UNLOCK_DEVICE_TOKEN").ok().filter(|t| !t.is_empty());
 
     let pool = Pool::start(models_dir.clone(), spec, workers, threads, workers * 4)
-        .with_context(|| format!("chargement des modèles depuis {}", models_dir.display()))?;
+        .with_context(|| format!("loading the models from {}", models_dir.display()))?;
     let (signer, persistent_key) = Signer::from_env()?;
     if !persistent_key {
-        tracing::warn!("FACE_UNLOCK_SIGNING_KEY absente : clé de signature aléatoire, valable jusqu'au redémarrage");
+        tracing::warn!("FACE_UNLOCK_SIGNING_KEY not set: random signing key, valid until restart");
     }
     let tickets = Tickets::from_env()?;
     match (&tickets, &device_token) {
-        (Some(_), _) if !demo => tracing::info!("tickets de session obligatoires (FACE_UNLOCK_TICKET_SECRET)"),
-        (Some(_), _) => tracing::info!("tickets de session acceptés, facultatifs en démo"),
+        (Some(_), _) if !demo => tracing::info!("session tickets required (FACE_UNLOCK_TICKET_SECRET)"),
+        (Some(_), _) => tracing::info!("session tickets accepted, optional in demo"),
         (None, None) => tracing::warn!(
-            "ni FACE_UNLOCK_TICKET_SECRET ni FACE_UNLOCK_DEVICE_TOKEN : n'importe quel client peut ouvrir une session"
+            "neither FACE_UNLOCK_TICKET_SECRET nor FACE_UNLOCK_DEVICE_TOKEN: any client can open a session"
         ),
         (None, Some(_)) => tracing::warn!(
-            "FACE_UNLOCK_DEVICE_TOKEN seul : jeton partagé connu de chaque page ; préférez les tickets (FACE_UNLOCK_TICKET_SECRET)"
+            "FACE_UNLOCK_DEVICE_TOKEN alone: a shared token every page knows; prefer tickets (FACE_UNLOCK_TICKET_SECRET)"
         ),
     }
     if live.liveness.uses_passive() && !pool.has_liveness {
-        bail!("FACE_UNLOCK_LIVENESS={:?} demande les modèles MiniFASNet (minifasnet_*.onnx) dans {}", live.liveness, models_dir.display());
+        bail!("FACE_UNLOCK_LIVENESS={:?} needs the MiniFASNet models (minifasnet_*.onnx) in {}", live.liveness, models_dir.display());
     }
     tracing::info!(
         engine = face_rs::engine::Engine::NAME,
         model = %pool.model_id, license = spec.license, threshold = live.threshold, workers, threads, demo,
         liveness = ?live.liveness, passive_available = pool.has_liveness,
-        "modèles chargés"
+        "models loaded"
     );
 
     tracing::info!(window_s = limits.window_s, device = limits.max_device_failures, person = limits.max_person_failures,
-                   monitoring = if admin_token.is_some() { "jeton" } else if demo { "démo, sans jeton" } else { "fermée" },
-                   "limite des essais");
+                   monitoring = if admin_token.is_some() { "token" } else if demo { "demo, no token" } else { "closed" },
+                   "attempt limits");
     let db = std::env::var("FACE_UNLOCK_DB").unwrap_or_else(|_| "data/gallery.redb".into());
     let gallery = if db.is_empty() || db == ":memory:" {
-        tracing::warn!("FACE_UNLOCK_DB vide : galerie en mémoire, perdue au redémarrage");
+        tracing::warn!("FACE_UNLOCK_DB empty: in-memory gallery, lost on restart");
         Gallery::new(pool.model_id.clone())
     } else {
         let g = Gallery::open(pool.model_id.clone(), Path::new(&db))?;
         let (people, templates) = g.counts();
-        tracing::info!(db = %db, people, templates, "galerie chargée");
+        tracing::info!(db = %db, people, templates, "gallery loaded");
         g
     };
     let defaults = TrustRules::default();
@@ -173,11 +173,11 @@ async fn main() -> Result<()> {
     };
     let trust = TrustStore::open(gallery.database(), rules)?;
     tracing::info!(enabled = trust.rules.enabled, successes = trust.rules.successes, days = trust.rules.days,
-                   spot_check = trust.rules.spot_check, "confiance des appareils");
+                   spot_check = trust.rules.spot_check, "device trust");
     let catalog = Catalog::builtin();
     let registry = registry_for(&catalog)?;
     let published = catalog.models.iter().filter(|m| m.pin.is_some()).count();
-    tracing::info!(registry = registry.host(), published, known = catalog.models.len(), "catalogue des modèles");
+    tracing::info!(registry = registry.host(), published, known = catalog.models.len(), "model catalog");
     let models = Arc::new(ModelStore::new(pool.models_dir.clone(), catalog, registry));
     let live = LiveSettings::open(live, gallery.database(), pool.has_liveness)?;
     let allowed_origins: Vec<String> = std::env::var("FACE_UNLOCK_ALLOWED_ORIGINS")
@@ -187,15 +187,15 @@ async fn main() -> Result<()> {
         .filter(|o| !o.is_empty())
         .collect();
     if !allowed_origins.is_empty() {
-        tracing::info!(origins = ?allowed_origins, "origines autorisées (CORS et /v1/live)");
+        tracing::info!(origins = ?allowed_origins, "allowed origins (CORS and /v1/live)");
     }
     let state = Arc::new(AppState {
         gallery, pool, signer, live, device_token, demo, trust, models, allowed_origins, tickets,
         limiter: Limiter::new(limits), metrics: Metrics::default(), admin_token,
         web_dir: env_or("FACE_UNLOCK_WEB_DIR", PathBuf::from("web/dist"))?,
     });
-    let listener = tokio::net::TcpListener::bind(&addr).await.with_context(|| format!("écoute sur {addr}"))?;
-    tracing::info!("à l'écoute sur http://{addr}{}", if demo { " (démo : /demo/)" } else { "" });
+    let listener = tokio::net::TcpListener::bind(&addr).await.with_context(|| format!("listening on {addr}"))?;
+    tracing::info!("listening on http://{addr}{}", if demo { " (demo: /demo/)" } else { "" });
     axum::serve(listener, router(state))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
@@ -222,18 +222,18 @@ async fn pull_models(dir: &Path, recognizer: &str, args: &[String]) -> Result<()
         f
     };
     let registry = registry_for(&catalog)?;
-    std::fs::create_dir_all(dir).with_context(|| format!("création de {}", dir.display()))?;
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     let mut failed = 0;
     for file in &files {
-        let Some(model) = catalog.find_any(file) else { bail!("{file} n'est pas dans models/catalog.json") };
+        let Some(model) = catalog.find_any(file) else { bail!("{file} is not in models/catalog.json") };
         let file = &model.file;
-        let Some(pin) = &model.pin else { bail!("{file} n'est pas encore publié") };
+        let Some(pin) = &model.pin else { bail!("{file} is not published yet") };
         let dest = dir.join(file);
         if dest.exists() {
-            println!("{file} : déjà présent");
+            println!("{file}: already present");
             continue;
         }
-        println!("{file} : {}/{}@{} ({})", registry.host(), catalog.repository(model), pin.digest, pin.version);
+        println!("{file}: {}/{}@{} ({})", registry.host(), catalog.repository(model), pin.digest, pin.version);
         let progress = face_rs::registry::Progress::default();
         let repo = catalog.repository(model);
         let fetch = registry.fetch(&repo, &pin.digest, &dest, &progress);
@@ -246,21 +246,21 @@ async fn pull_models(dir: &Path, recognizer: &str, args: &[String]) -> Result<()
                 _ = tick.tick() => {
                     let (got, total) = (progress.received.load(Ordering::Relaxed), progress.total.load(Ordering::Relaxed));
                     if total > 0 && got < total {
-                        println!("  {:.0} % de {:.1} Mo", 100.0 * got as f64 / total as f64, total as f64 / 1e6);
+                        println!("  {:.0} % of {:.1} MB", 100.0 * got as f64 / total as f64, total as f64 / 1e6);
                     }
                 }
             }
         };
         match result {
-            Ok(()) => println!("  vérifié et écrit : {} ({:.1} Mo)", dest.display(), progress.total.load(Ordering::Relaxed) as f64 / 1e6),
+            Ok(()) => println!("  verified and written: {} ({:.1} MB)", dest.display(), progress.total.load(Ordering::Relaxed) as f64 / 1e6),
             Err(e) => {
-                eprintln!("  échec : {e:#}");
+                eprintln!("  failed: {e:#}");
                 failed += 1;
             }
         }
     }
     if failed > 0 {
-        bail!("{failed} modèle(s) non téléchargé(s)");
+        bail!("{failed} model(s) not downloaded");
     }
     Ok(())
 }

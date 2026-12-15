@@ -37,7 +37,7 @@ pub const RECOGNIZERS: &[RecognizerSpec] = &[
         mean: 127.5,
         std: 127.5,
         threshold: 0.39,
-        license: "CC BY-NC-SA 4.0 (évaluation seulement)",
+        license: "CC BY-NC-SA 4.0 (evaluation only)",
     },
     RecognizerSpec {
         name: "edgeface_xs_gamma_06",
@@ -46,7 +46,7 @@ pub const RECOGNIZERS: &[RecognizerSpec] = &[
         mean: 127.5,
         std: 127.5,
         threshold: 0.50,
-        license: "CC BY-NC-SA 4.0 (évaluation seulement)",
+        license: "CC BY-NC-SA 4.0 (evaluation only)",
     },
     RecognizerSpec {
         name: "adaface_ir101_webface4m",
@@ -55,7 +55,7 @@ pub const RECOGNIZERS: &[RecognizerSpec] = &[
         mean: 127.5,
         std: 127.5,
         threshold: 0.38,
-        license: "licence de WebFace4M (évaluation seulement)",
+        license: "WebFace4M license (evaluation only)",
     },
 ];
 

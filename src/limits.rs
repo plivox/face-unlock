@@ -165,8 +165,8 @@ mod tests {
         assert_eq!(l.device_retry_after("s", "phone", t0 + Duration::from_secs(2)), None);
         assert_eq!(l.failure("s", "phone", None, t0 + Duration::from_secs(2)), vec![Lockout::Device]);
         assert_eq!(l.device_retry_after("s", "phone", t0 + Duration::from_secs(3)), Some(57));
-        assert_eq!(l.device_retry_after("s", "other", t0 + Duration::from_secs(3)), None, "un autre appareil");
-        assert_eq!(l.device_retry_after("s2", "phone", t0 + Duration::from_secs(3)), None, "un autre site");
+        assert_eq!(l.device_retry_after("s", "other", t0 + Duration::from_secs(3)), None, "another device");
+        assert_eq!(l.device_retry_after("s2", "phone", t0 + Duration::from_secs(3)), None, "another site");
         // The first failure leaves the window: free again.
         assert_eq!(l.device_retry_after("s", "phone", t0 + Duration::from_secs(61)), None);
     }

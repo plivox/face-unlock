@@ -127,7 +127,7 @@ fn encode(e: &[f32]) -> String {
 }
 
 fn decode(s: &str) -> Result<Vec<f32>> {
-    let bytes = B64.decode(s).context("empreinte illisible")?;
+    let bytes = B64.decode(s).context("unreadable template")?;
     Ok(bytes.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect())
 }
 
@@ -144,9 +144,9 @@ impl Gallery {
     pub fn open(model_id: impl Into<String>, path: &Path) -> Result<Self> {
         let model_id = model_id.into();
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-            std::fs::create_dir_all(dir).with_context(|| format!("création de {}", dir.display()))?;
+            std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
         }
-        let db = Database::create(path).with_context(|| format!("ouverture de {}", path.display()))?;
+        let db = Database::create(path).with_context(|| format!("opening {}", path.display()))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -162,7 +162,7 @@ impl Gallery {
         let tx = db.begin_read()?;
         for row in tx.open_table(PEOPLE)?.iter()? {
             let (_, value) = row?;
-            let r: Record = serde_json::from_slice(value.value()).context("entrée illisible")?;
+            let r: Record = serde_json::from_slice(value.value()).context("unreadable entry")?;
             if r.model_id != model_id {
                 others.push(r.model_id);
                 continue;
@@ -231,7 +231,7 @@ impl Gallery {
     /// memory stays up to date, the write failure is logged.
     fn save_or_log(&self, site: &str, person: &Person) {
         if let Err(e) = self.save(site, person) {
-            tracing::error!(site, person = %person.id, "galerie : écriture impossible : {e:#}");
+            tracing::error!(site, person = %person.id, "gallery: write failed: {e:#}");
         }
     }
 
@@ -276,12 +276,12 @@ impl Gallery {
         embeddings: Vec<Vec<f32>>,
     ) -> Result<String> {
         if model_id != self.model_id {
-            bail!("empreintes du modèle {model_id}, galerie du modèle {}", self.model_id);
+            bail!("templates from model {model_id}, gallery from model {}", self.model_id);
         }
         if let Some(id) = person_id
             && !valid_id(id)
         {
-            bail!("identifiant de personne invalide : 1 à 64 caractères parmi A-Z a-z 0-9 . _ -");
+            bail!("invalid person id: 1 to 64 characters among A-Z a-z 0-9 . _ -");
         }
         let mut sites = self.sites.write().expect("verrou");
         let people = sites.entry(site.to_owned()).or_default();
@@ -305,14 +305,14 @@ impl Gallery {
                     recent: VecDeque::new(),
                     last_update: None,
                 });
-                people.last_mut().expect("ajoutée")
+                people.last_mut().expect("just added")
             }
         };
         person.embeddings.extend(embeddings);
         let excess = person.embeddings.len().saturating_sub(MAX_TEMPLATES);
         person.embeddings.drain(..excess);
         let person = person.clone();
-        self.save(site, &person).context("enregistrement de l'enrôlement")?;
+        self.save(site, &person).context("saving the enrolment")?;
         Ok(person.id)
     }
 
@@ -374,7 +374,7 @@ impl Gallery {
     pub fn clear(&self, site: &str) {
         self.sites.write().expect("verrou").remove(site);
         if let Err(e) = self.delete_site(site) {
-            tracing::error!(site, "galerie : effacement impossible : {e:#}");
+            tracing::error!(site, "gallery: delete failed: {e:#}");
         }
     }
 
@@ -437,7 +437,7 @@ mod tests {
         g.enroll("b", None, "Carol", "m:1", vec![unit(&[1.0, 0.1, 0.0])]).unwrap();
         let r = g.identify("a", &unit(&[0.9, 0.1, 0.0]));
         assert_eq!(r[0].name, "Alice");
-        assert_eq!(r.len(), 2, "Carol est sur un autre site");
+        assert_eq!(r.len(), 2, "Carol is on another site");
         assert!(g.identify("c", &unit(&[1.0, 0.0, 0.0])).is_empty());
     }
 
@@ -452,7 +452,7 @@ mod tests {
         // Glasses, another phone: slightly different, but close to the anchor.
         let glasses = unit(&[0.8, 0.6, 0.0]); // 0.8 with the anchor
         assert!(matches!(g.update("a", &id, &glasses, &rules()), Update::Added { recent: 1, replaced: false, .. }));
-        assert!(g.identify("a", &glasses)[0].score > 0.99, "l'empreinte récente compte");
+        assert!(g.identify("a", &glasses)[0].score > 0.99, "the recent template counts");
         g.update("a", &id, &unit(&[0.9, 0.0, 0.43]), &rules());
         // The third one pushes out the oldest.
         assert!(matches!(g.update("a", &id, &unit(&[0.95, 0.3, 0.0]), &rules()), Update::Added { recent: 2, replaced: true, .. }));
@@ -512,7 +512,7 @@ mod tests {
         assert_eq!(g.counts(), (2, 4));
         let info = &g.list("a")[0];
         assert_eq!((info.person_id.as_str(), info.templates, info.recent), (alice.as_str(), 2, 1));
-        assert!(g.identify("a", &unit(&[0.8, 0.6, 0.0]))[0].score > 0.99, "l'empreinte récente est relue");
+        assert!(g.identify("a", &unit(&[0.8, 0.6, 0.0]))[0].score > 0.99, "the recent template is read back");
         assert_eq!(g.update("a", &alice, &unit(&[1.0, 0.1, 0.0]), &spaced), Update::Skipped { reason: "too_soon" });
         // Deleting the recent templates, then a site: also written to the database.
         assert_eq!(g.forget_recent("a", &alice), 1);
@@ -520,7 +520,7 @@ mod tests {
         drop(g);
         let g = Gallery::open("m:1", &db.0).unwrap();
         assert_eq!(g.list("a")[0].recent, 0);
-        assert!(g.list("b").is_empty(), "{bob} effacé");
+        assert!(g.list("b").is_empty(), "{bob} removed");
         // A new person does not reuse another's identifier.
         assert_eq!(g.enroll("a", None, "Carol", "m:1", vec![unit(&[0.0, 0.0, 1.0])]).unwrap(), "p002");
     }
@@ -529,7 +529,7 @@ mod tests {
     fn a_database_from_another_model_is_refused() {
         let db = TempDb::new("model");
         Gallery::open("m:1", &db.0).unwrap().enroll("a", None, "Alice", "m:1", vec![unit(&[1.0, 0.0])]).unwrap();
-        let err = Gallery::open("m:2", &db.0).err().expect("autre modèle");
+        let err = Gallery::open("m:2", &db.0).err().expect("another model");
         assert!(err.to_string().contains("m:1"), "{err}");
     }
 
@@ -543,13 +543,13 @@ mod tests {
         let p1 = g.enroll("a", None, "Bob", "m:1", vec![unit(&[0.0, 1.0])]).unwrap();
         let p2 = g.enroll("a", None, "Carol", "m:1", vec![unit(&[0.6, 0.8])]).unwrap();
         assert_eq!((p1.as_str(), p2.as_str()), ("p001", "p002"));
-        assert!(g.enroll("a", Some("pas d'espace"), "X", "m:1", vec![unit(&[1.0, 0.0])]).is_err());
+        assert!(g.enroll("a", Some("no spaces"), "X", "m:1", vec![unit(&[1.0, 0.0])]).is_err());
         let alice = g.list("a").into_iter().find(|p| p.person_id == "E-1042").unwrap();
         assert_eq!((alice.name.as_str(), alice.templates), ("Alice M.", 2));
 
         // Removing Bob: only he goes, from the database too.
         assert!(g.remove("a", &p1).unwrap());
-        assert!(!g.remove("a", &p1).unwrap(), "déjà supprimé");
+        assert!(!g.remove("a", &p1).unwrap(), "already removed");
         drop(g);
         let g = Gallery::open("m:1", &db.0).unwrap();
         let ids: Vec<String> = g.list("a").into_iter().map(|p| p.person_id).collect();

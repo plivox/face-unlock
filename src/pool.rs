@@ -65,7 +65,7 @@ impl Pool {
                 };
                 for job in rx {
                     if std::panic::catch_unwind(AssertUnwindSafe(|| job(&mut analyzer))).is_err() {
-                        tracing::error!("une tâche d'inférence a paniqué");
+                        tracing::error!("an inference job panicked");
                     }
                 }
             })?;
@@ -73,7 +73,7 @@ impl Pool {
         drop(ready_tx);
         let (mut model_id, mut has_liveness) = (String::new(), false);
         for _ in 0..workers {
-            (model_id, has_liveness) = ready_rx.recv().context("travailleur arrêté au démarrage")??;
+            (model_id, has_liveness) = ready_rx.recv().context("worker stopped during startup")??;
         }
         Ok(Self { tx, workers, threads, model_id, spec, has_liveness, models_dir })
     }

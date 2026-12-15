@@ -137,7 +137,7 @@ async fn session_as(
     ws.send(Message::Text(hello.to_string().into())).await.unwrap();
     let mut ready = recv(&mut ws).await;
     if ready["type"] == "device_challenge" {
-        let (sk, _, forge) = device.expect("défi sans clé");
+        let (sk, _, forge) = device.expect("challenge without a key");
         let msg = face_rs::device::message(hello["site"].as_str().unwrap(), ready["nonce"].as_str().unwrap());
         let signer = if forge { SigningKey::from_slice(&[99; 32]).unwrap() } else { sk.clone() };
         let sig: p256::ecdsa::Signature = signer.sign(msg.as_bytes());
@@ -215,7 +215,7 @@ async fn enroll_then_identify_with_head_turn() {
     let (seen, result) = session(&url, json!({"type": "hello", "site": "s1", "device": "t1", "mode": "identify"}),
         head_turn(&lena, &lena_flip)).await;
     let challenges: Vec<_> = seen.iter().filter(|m| m["type"] == "challenge").collect();
-    assert_eq!(challenges.len(), 1, "un seul mouvement par défaut : {seen:?}");
+    assert_eq!(challenges.len(), 1, "one movement by default: {seen:?}");
     assert_eq!(seen.iter().filter(|m| m["type"] == "step_done").count(), 1);
     let trace: Vec<String> = seen.iter().map(|m| format!("{} {} yaw={} q={} hint={}", m["type"], m["phase"], m["yaw"], m["quality"], m["hint"])).collect();
     assert_eq!(result["status"], "accepted", "{result}\n{}", trace.join("\n"));
@@ -284,7 +284,7 @@ async fn passive_liveness_modes() {
     let (seen, r) = session(&url, json!({"type": "hello", "site": "s1", "mode": "identify", "liveness": "auto"}),
                             |_| lena.clone()).await;
     assert_eq!(r["status"], "accepted", "{r}");
-    assert!(!seen.iter().any(|m| m["type"] == "challenge"), "aucun défi demandé");
+    assert!(!seen.iter().any(|m| m["type"] == "challenge"), "no challenge asked");
     // Without a head turn, templates are not updated.
     assert_eq!(r["template_update"], json!({"status": "skipped", "reason": "no_head_turn"}));
     assert!(seen.iter().filter_map(|m| m["liveness"].as_f64()).all(|s| s > 0.9));
@@ -310,7 +310,7 @@ async fn repeated_failures_lock_the_device_and_show_in_monitoring() {
                             head_turn(&lena, &lena_flip)).await;
     assert_eq!(r["status"], "accepted", "{r}");
     assert!(seen.iter().any(|m| m["type"] == "challenge"));
-    assert!(seen.iter().any(|m| m["liveness"].as_f64().is_some()), "score passif calculé");
+    assert!(seen.iter().any(|m| m["liveness"].as_f64().is_some()), "passive score computed");
 
     // Two still photos from the same phone: two failures, then lockout.
     let hello = json!({"type": "hello", "site": "s1", "device": "phone-x"});
@@ -356,7 +356,7 @@ async fn device_token_and_enroll_are_checked() {
     let (_, r) = session(&url, json!({"type": "hello", "site": "s1"}), |_| vec![]).await;
     assert_eq!(r["detail"], "invalid_device_token");
     let (_, r) = session(&url, json!({"type": "hello", "site": "s1", "device_token": "s3cret", "mode": "enroll"}), |_| vec![]).await;
-    assert_eq!(r["detail"], "enroll_not_allowed", "un nom est exigé");
+    assert_eq!(r["detail"], "enroll_not_allowed", "a name is required");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -400,7 +400,7 @@ async fn a_proven_device_earns_trust_then_loses_it() {
     for expected in ["new", "trusted"] {
         let (seen, r) = session_as(&url, identify(), Some((&sk, &pk, false)), head_turn(&lena, &lena_flip)).await;
         assert_eq!(r["status"], "accepted", "{r}");
-        assert!(seen.iter().any(|m| m["type"] == "challenge"), "mouvement demandé");
+        assert!(seen.iter().any(|m| m["type"] == "challenge"), "movement asked");
         assert_eq!(r["trust"]["level"], expected, "{r}");
         let claims = verify(r["assertion"].as_str().unwrap(), &app.signer.public_key()).unwrap();
         assert_eq!(claims["liveness"], "head_turn");
@@ -411,7 +411,7 @@ async fn a_proven_device_earns_trust_then_loses_it() {
     let (seen, r) = session_as(&url, identify(), Some((&sk, &pk, false)), |_| lena.clone()).await;
     assert_eq!(seen[0]["device"]["passive_first"], true, "{}", seen[0]);
     assert_eq!(r["status"], "accepted", "{r}");
-    assert!(!seen.iter().any(|m| m["type"] == "challenge"), "aucun geste");
+    assert!(!seen.iter().any(|m| m["type"] == "challenge"), "no gesture");
     let claims = verify(r["assertion"].as_str().unwrap(), &app.signer.public_key()).unwrap();
     assert_eq!((claims["liveness"].as_str(), claims["trust"].as_str()), (Some("passive"), Some("trusted")));
 
@@ -426,7 +426,7 @@ async fn a_proven_device_earns_trust_then_loses_it() {
     let (_, r) = session_as(&url, both, Some((&sk, &pk, false)), |_| lena.clone()).await;
     assert_eq!(r["reason"], "liveness_failed", "{r}");
     let (seen, _) = session_as(&url, identify(), Some((&sk, &pk, false)), head_turn(&lena, &lena_flip)).await;
-    assert_eq!(seen[0]["device"]["passive_first"], false, "plus de passif d'abord");
+    assert_eq!(seen[0]["device"]["passive_first"], false, "no more passive first");
     assert!(seen.iter().any(|m| m["type"] == "challenge"));
 
     // The device has started again from zero, then has one success.
@@ -580,12 +580,12 @@ async fn wait_download(app: &Arc<AppState>, file: &str) -> Value {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    panic!("téléchargement de {file} sans fin");
+    panic!("download of {file} never ends");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_admin_api_downloads_a_pinned_model_and_checks_it() {
-    let blob = b"modele onnx de test".repeat(1000);
+    let blob = b"test onnx model".repeat(1000);
     let (base, digest) = fake_registry(&blob, blob.clone()).await;
     let dir = temp_dir("models");
     let store = ModelStore::new(dir.clone(), test_catalog(&base, &digest), Registry::new(&base, None).unwrap());
@@ -610,7 +610,7 @@ async fn the_admin_api_downloads_a_pinned_model_and_checks_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_tampered_model_is_refused_and_leaves_nothing() {
-    let blob = b"modele onnx de test".repeat(1000);
+    let blob = b"test onnx model".repeat(1000);
     let mut tampered = blob.clone();
     tampered[10] ^= 1;
     let (base, digest) = fake_registry(&blob, tampered).await;
@@ -621,9 +621,9 @@ async fn a_tampered_model_is_refused_and_leaves_nothing() {
     assert_eq!(http(&app, "POST", "/v1/admin/models/fake.onnx/download", Some("adm")).await.0, 202);
     let entry = wait_download(&app, "fake.onnx").await;
     assert_eq!(entry["download"]["state"], "failed", "{entry}");
-    assert!(entry["download"]["error"].as_str().unwrap().contains("empreinte"), "{entry}");
+    assert!(entry["download"]["error"].as_str().unwrap().contains("digest"), "{entry}");
     assert_eq!(entry["present"], false);
-    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "fichier partiel laissé");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "partial file left behind");
 
     // A catalogue pinned to another digest rejects the manifest itself.
     let other = "sha256:".to_owned() + &"0".repeat(64);
@@ -631,7 +631,7 @@ async fn a_tampered_model_is_refused_and_leaves_nothing() {
     let app = build_state(None, false, Some("adm"), Some(store));
     assert_eq!(http(&app, "POST", "/v1/admin/models/fake.onnx/download", Some("adm")).await.0, 202);
     let entry = wait_download(&app, "fake.onnx").await;
-    assert!(entry["download"]["error"].as_str().unwrap().contains("manifeste"), "{entry}");
+    assert!(entry["download"]["error"].as_str().unwrap().contains("manifest"), "{entry}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

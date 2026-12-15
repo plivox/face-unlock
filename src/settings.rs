@@ -106,14 +106,14 @@ impl LiveSettings {
             tx.commit()?;
             let tx = db.begin_read()?;
             if let Some(v) = tx.open_table(SETTINGS)?.get(KEY)? {
-                let mut t: Tunable = serde_json::from_slice(v.value()).context("réglages enregistrés illisibles")?;
+                let mut t: Tunable = serde_json::from_slice(v.value()).context("unreadable saved settings")?;
                 if t.liveness.uses_passive() && !passive_available {
-                    tracing::warn!(liveness = ?t.liveness, "réglages enregistrés : mode passif sans les modèles MiniFASNet, mode de démarrage gardé");
+                    tracing::warn!(liveness = ?t.liveness, "saved settings: passive mode without the MiniFASNet models, startup mode kept");
                     t.liveness = startup.liveness;
                 }
                 t.apply_to(&mut current);
                 saved = true;
-                tracing::info!(settings = %t.report(), "réglages enregistrés appliqués");
+                tracing::info!(settings = %t.report(), "saved settings applied");
             }
         }
         Ok(LiveSettings { startup, current: RwLock::new(current), saved: RwLock::new(saved), db, passive_available })

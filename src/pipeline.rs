@@ -63,7 +63,7 @@ pub struct Analyzer {
 }
 
 pub fn sha256_prefix(path: &Path) -> Result<String> {
-    let bytes = std::fs::read(path).with_context(|| format!("lecture de {}", path.display()))?;
+    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     Ok(Sha256::digest(&bytes).iter().take(6).map(|b| format!("{b:02x}")).collect())
 }
 

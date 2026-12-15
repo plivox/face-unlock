@@ -69,7 +69,7 @@ curl -s http://127.0.0.1:8092/health
   "engine": "tract",
   "suggested_threshold": 0.39,
   "margin": 0.1,
-  "license": "CC BY-NC-SA 4.0 (évaluation seulement)",
+  "license": "CC BY-NC-SA 4.0 (evaluation only)",
   "liveness": "challenge",
   "passive_available": true,
   "passive_threshold": 0.9,
@@ -218,7 +218,7 @@ The engine, the active recognition model (with the applied and default threshold
 {
   "engine": "tract", "workers": 2, "threads_per_worker": 2,
   "active": { "name": "edgeface_base", "file": "edgeface_base.onnx", "model_id": "edgeface_base:2fe24dc0775e",
-              "license": "CC BY-NC-SA 4.0 (évaluation seulement)", "threshold": 0.39, "default_threshold": 0.39, "margin": 0.1 },
+              "license": "CC BY-NC-SA 4.0 (evaluation only)", "threshold": 0.39, "default_threshold": 0.39, "margin": 0.1 },
   "detector": { "file": "face_detection_yunet_2026may.onnx", "present": true, "size_bytes": 229738 },
   "passive_liveness": { "available": true, "threshold": 0.9, "frames": 3,
                         "models": [{ "file": "minifasnet_v2_2.7.onnx", "present": true, "size_bytes": 1957134, "crop_scale": 2.7 }, …] },

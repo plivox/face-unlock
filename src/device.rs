@@ -26,13 +26,13 @@ pub fn key_id(public_key: &[u8]) -> String {
 
 /// Verifies the signature of `message` by the key `public_key`; returns the key identifier.
 pub fn verify(public_key: &str, message: &str, signature: &str) -> Result<String> {
-    let pk = B64.decode(public_key).context("clé publique illisible")?;
+    let pk = B64.decode(public_key).context("unreadable public key")?;
     if pk.len() != 65 || pk[0] != 0x04 {
-        bail!("clé publique P-256 non compressée attendue (65 octets)");
+        bail!("uncompressed P-256 public key expected (65 bytes)");
     }
-    let key = VerifyingKey::from_sec1_bytes(&pk).context("clé publique invalide")?;
-    let sig = Signature::from_slice(&B64.decode(signature).context("signature illisible")?).context("signature invalide")?;
-    key.verify(message.as_bytes(), &sig).context("signature fausse")?;
+    let key = VerifyingKey::from_sec1_bytes(&pk).context("invalid public key")?;
+    let sig = Signature::from_slice(&B64.decode(signature).context("unreadable signature")?).context("invalid signature")?;
+    key.verify(message.as_bytes(), &sig).context("wrong signature")?;
     Ok(key_id(&pk))
 }
 

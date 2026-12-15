@@ -128,7 +128,7 @@ impl TrustStore {
         let tx = db.begin_read()?;
         for row in tx.open_table(TRUST)?.iter()? {
             let (k, v) = row?;
-            let e: Entry = serde_json::from_slice(v.value()).context("entrée de confiance illisible")?;
+            let e: Entry = serde_json::from_slice(v.value()).context("unreadable trust entry")?;
             entries.insert(k.value().to_owned(), e);
         }
         Ok(Self { rules, entries: RwLock::new(entries), db: Some(db) })
@@ -288,7 +288,7 @@ impl TrustStore {
             Ok(())
         };
         if let Err(err) = write() {
-            tracing::error!(person = %e.person_id, device = %e.key_id, "confiance : écriture impossible : {err:#}");
+            tracing::error!(person = %e.person_id, device = %e.key_id, "trust: write failed: {err:#}");
         }
     }
 
@@ -309,7 +309,7 @@ impl TrustStore {
             Ok(())
         };
         if let Err(err) = write() {
-            tracing::error!("confiance : effacement impossible : {err:#}");
+            tracing::error!("trust: delete failed: {err:#}");
         }
     }
 }

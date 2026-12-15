@@ -195,20 +195,20 @@ impl Metrics {
         let m = self.inner.lock().expect("verrou");
         let mut out = String::new();
         let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
-        out.push_str("# HELP face_sessions_total Sessions terminées, par mode, mode de vivacité et résultat.\n");
+        out.push_str("# HELP face_sessions_total Finished sessions, by mode, liveness mode and outcome.\n");
         out.push_str("# TYPE face_sessions_total counter\n");
         for ((mode, liveness, outcome), n) in &m.sessions {
             let _ = writeln!(out, "face_sessions_total{{mode=\"{}\",liveness=\"{}\",outcome=\"{}\"}} {n}",
                              esc(mode), esc(liveness), esc(outcome));
         }
-        out.push_str("# HELP face_security_events_total Images suspectes, blocages, essais sur une personne bloquée.\n");
+        out.push_str("# HELP face_security_events_total Suspicious images, lockouts, attempts on a locked person.\n");
         out.push_str("# TYPE face_security_events_total counter\n");
         for (kind, n) in &m.security {
             let _ = writeln!(out, "face_security_events_total{{kind=\"{}\"}} {n}", esc(kind));
         }
         for (name, hists, help) in [
-            ("face_passive_front", &m.passive_front, "Médiane du score passif des images de face, par session."),
-            ("face_passive_turn", &m.passive_turn, "Médiane du score passif pendant le mouvement de tête, par session."),
+            ("face_passive_front", &m.passive_front, "Median passive score of the frontal frames, per session."),
+            ("face_passive_turn", &m.passive_turn, "Median passive score during the head turn, per session."),
         ] {
             let _ = writeln!(out, "# HELP {name} {help}\n# TYPE {name} histogram");
             for (group, h) in hists {
